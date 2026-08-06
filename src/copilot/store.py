@@ -385,6 +385,20 @@ class Store:
             "fanout": n_attr - (n_inst - n_cpu),
         }
 
+    def has_attribution(self) -> bool:
+        """Is Substrate B available on THIS connection?
+
+        Cheap: one catalogue lookup on the connection already open. The
+        module-level `attribution_ready()` answers the same question by opening
+        the database file, which is right for preflight and the build CLI but
+        wrong for anything constructed per-anomaly -- it was reopening a
+        4.8M-row file on every ToolRegistry.
+        """
+        row = self._conn.execute(
+            "SELECT count(*) FROM duckdb_tables() WHERE table_name = 'attribution'"
+        ).fetchone()
+        return bool(row and row[0])
+
     def orphan_worker_names(self, limit: int = 5) -> list[str]:
         """Instances whose machine has no `machine_spec` row.
 

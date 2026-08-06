@@ -32,7 +32,7 @@ from typing import Any
 
 import structlog
 
-from copilot.attribution.context import AttributionBuilder, attribution_ready
+from copilot.attribution.context import AttributionBuilder
 from copilot.config import Settings, get_settings
 from copilot.models import TIER_B_CAVEAT, TIER_B_PROVENANCE, Metric
 from copilot.store import Store
@@ -83,7 +83,11 @@ class ToolRegistry:
         self.baselines = baselines or {}
         self.settings = settings or get_settings()
         self._attribution: AttributionBuilder | None = None
-        self._tier_b = attribution_ready(self.settings)
+        # Ask the OPEN connection, not the filesystem. attribution_ready() opens
+        # the database file, which is correct for preflight but was reopening a
+        # 4.8M-row file on every registry construction -- once per anomaly in
+        # production, and 39 times in the agent test suite.
+        self._tier_b = store.has_attribution()
         if self._tier_b:
             self._attribution = AttributionBuilder(store, self.settings)
 
@@ -381,7 +385,9 @@ class ToolRegistry:
                         "worker_name": p.worker_name[:16],
                         "job_name": p.job_name[:16],
                         "overlap_s": round(p.overlap_s, 0),
-                        "gpu_wrk_util": None if p.gpu_wrk_util is None else round(p.gpu_wrk_util, 1),
+                        "gpu_wrk_util": None
+                        if p.gpu_wrk_util is None
+                        else round(p.gpu_wrk_util, 1),
                     }
                     for p in ctx.colocated_peers[:8]
                 ],
@@ -413,7 +419,9 @@ class ToolRegistry:
                 "sharing_peers": [
                     {
                         "worker_name": p.worker_name[:16],
-                        "gpu_wrk_util": None if p.gpu_wrk_util is None else round(p.gpu_wrk_util, 1),
+                        "gpu_wrk_util": None
+                        if p.gpu_wrk_util is None
+                        else round(p.gpu_wrk_util, 1),
                         "overlap_s": round(p.overlap_s, 0),
                     }
                     for p in ctx.gpu_sharing_peers[:8]
@@ -421,9 +429,7 @@ class ToolRegistry:
             },
         )
 
-    def _tool_get_resource_plan_vs_actual(
-        self, worker_name: str | None = None
-    ) -> dict[str, Any]:
+    def _tool_get_resource_plan_vs_actual(self, worker_name: str | None = None) -> dict[str, Any]:
         if worker_name is None:
             row = self.store.raw(
                 "SELECT median(plan_gpu), median(gpu_wrk_util) FROM attribution "

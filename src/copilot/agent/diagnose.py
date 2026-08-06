@@ -212,15 +212,11 @@ def _run_loop(
         if tool_calls >= settings.agent_max_tool_calls:
             # Budget exhausted. Force a conclusion from what we have rather than
             # looping forever, and cap the confidence for it.
-            log.info(
-                "agent.budget_exhausted", anomaly_id=anomaly.anomaly_id, tool_calls=tool_calls
-            )
+            log.info("agent.budget_exhausted", anomaly_id=anomaly.anomaly_id, tool_calls=tool_calls)
             return _forced_conclusion(anomaly, evidence, attribution, settings)
 
 
-def _evidence_from(
-    step: int, tool: str, query: dict[str, Any], result: dict[str, Any]
-) -> Evidence:
+def _evidence_from(step: int, tool: str, query: dict[str, Any], result: dict[str, Any]) -> Evidence:
     """One entry in the chain. This is a DEMO ASSET, so findings stay short."""
     if not result.get("ok", False):
         return Evidence(

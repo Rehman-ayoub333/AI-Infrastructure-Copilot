@@ -122,13 +122,23 @@ Build it once with `python -m copilot.replay.adapters.pai`, then the materialise
 **Objective** Diagnosis with a visible evidence chain.
 **Effort** 14–18 h. **Priority** P0.
 
-| ID | Task | Diff | Time | Deps | Success criteria |
-|---|---|---|---|---|---|
-| T-22 | `agent/tools.py` — 8 tools | ▪▪▪ | 4 h | T-19 | ≤ 800 tokens/result; `provenance` on Substrate B; errors return, never raise |
-| T-23 | `agent/prompts.py` | ▪▪▪ | 3 h | T-22 | contains all 8 required elements incl. **the substrate rule** |
-| T-24 | `agent/diagnose.py` loop | ▪▪▪▪ | 5 h | T-23 | ≥2 tool calls; push-back turn; ≤8 calls; evidence populated; **never raises** |
-| T-25 | `agent/fallback.py` | ▪▪ | 2 h | T-22 | valid `Diagnosis` for every anomaly type; confidence ≤ 0.6 |
-| T-26 | Tests (mocked client) | ▪▪▪ | 3 h | T-25 | asserts ≥2 calls, evidence chain, graceful fallback |
+| ✓ | ID | Task | Diff | Time | Deps | Success criteria |
+|---|---|---|---|---|---|---|
+| ✅ | T-22 | `agent/tools.py` — 8 tools | ▪▪▪ | 4 h | T-19 | downsampled/rounded results; `provenance`+`caveat` on every Substrate B result; errors return. **Substrate B tools omitted from the schema when attribution is absent** |
+| ✅ | T-23 | `agent/prompts.py` | ▪▪▪ | 3 h | T-22 | all 8 elements; substrate rule **verbatim** and asserted verbatim in tests; prompt adapts when Substrate B is absent |
+| ✅ | T-24 | `agent/diagnose.py` loop | ▪▪▪▪ | 5 h | T-23 | ≥2 calls enforced by ONE push-back; ≤8 calls; evidence populated; temperature 0; **never raises** — 3 exception classes tested |
+| ✅ | T-25 | `agent/fallback.py` | ▪▪ | 2 h | T-22 | valid `Diagnosis` for SILENT and LOUD; confidence ≤ 0.6; populated evidence chain; obeys the causation rule (never says "because") |
+| ✅ | T-26 | Tests (mocked client) | ▪▪▪ | 3 h | T-25 | **41 tests**: min calls, push-back bounded to one, repair, every failure→fallback, S2/S3/S4 safety constraints, degradation without Substrate B |
+
+**PHASE 4 COMPLETE.** On the real `job_1` worker 0 anomaly, both paths produce a valid
+`Diagnosis`: the agent loop with a 3-entry evidence chain built from REAL tool results, and the
+fallback with a 2-entry chain at confidence 0.45.
+
+⚠ **The live model call is UNEXERCISED.** There is no `ANTHROPIC_API_KEY` on this machine, so
+every test and the acceptance run use a scripted client. Control flow, tool results, prompts,
+validation and the fallback are all real; what has never run is the API request itself and the
+model's own tool selection. Set a key and run once before relying on it — that is the remaining
+Phase 4 risk and it is not something tests can retire.
 
 ---
 

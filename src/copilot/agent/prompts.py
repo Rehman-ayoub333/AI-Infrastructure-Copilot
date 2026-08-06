@@ -19,7 +19,7 @@ from copilot.models import Anomaly, AnomalyClass, FaultClass
 SUBSTRATE_RULE = (
     "Substrate B results describe the same cluster but different jobs. You may "
     "use them to reason about plausible causes. You must NOT state that a "
-    "Substrate B fact caused the Substrate A anomaly. Say \"consistent with\" or "
+    'Substrate B fact caused the Substrate A anomaly. Say "consistent with" or '
     '"the cluster shows", never "because".'
 )
 
@@ -179,9 +179,7 @@ SUBMIT_DIAGNOSIS_TOOL = {
             },
             "confidence": {
                 "type": "number",
-                "description": (
-                    "Calibrated, 0-1. If you are 60% sure, say 0.6. Do not inflate."
-                ),
+                "description": ("Calibrated, 0-1. If you are 60% sure, say 0.6. Do not inflate."),
             },
             "explanation": {
                 "type": "string",

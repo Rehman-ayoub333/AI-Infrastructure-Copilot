@@ -104,8 +104,10 @@ def diagnose_fallback(
         if context.colocated_workers >= COLOCATION_BUSY:
             fault = FaultClass.COLOCATION_INTERFERENCE
             confidence = 0.55
-        elif context.plan_gpu_pct is not None and context.plan_gpu_pct < 100 and (
-            context.gpu_sharing_peers
+        elif (
+            context.plan_gpu_pct is not None
+            and context.plan_gpu_pct < 100
+            and (context.gpu_sharing_peers)
         ):
             fault = FaultClass.GPU_SHARE_CONTENTION
             confidence = 0.55

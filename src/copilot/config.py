@@ -16,7 +16,21 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_prefix="COPILOT_", env_file=".env", env_file_encoding="utf-8", extra="ignore"
+        env_prefix="COPILOT_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        # WITHOUT THIS, A FIELD WITH AN ALIAS CANNOT BE SET BY ITS OWN NAME.
+        #
+        # `anthropic_api_key` is aliased to ANTHROPIC_API_KEY, so
+        # `Settings(anthropic_api_key="")` was SILENTLY IGNORED and the value
+        # came from .env instead. The offline-path test constructed exactly that
+        # to prove the agent falls back without a key -- and once a real key
+        # existed in .env, that test started making live API calls and asserting
+        # nothing. It failed only because the live call succeeded.
+        #
+        # Silently ignoring a keyword argument is the worst kind of default.
+        populate_by_name=True,
     )
 
     # ---------------------------------------------------------------- agent

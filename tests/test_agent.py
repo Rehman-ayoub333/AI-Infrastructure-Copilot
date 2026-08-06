@@ -265,8 +265,15 @@ class TestDiagnosisLoop:
         assert result.evidence[0].supports_hypothesis is False
         assert "failed" in result.evidence[0].finding.lower()
 
-    def test_temperature_is_zero(self, anomaly: Anomaly, store: Store, settings: Settings) -> None:
-        """The benchmark must stay reproducible."""
+    def test_temperature_is_never_sent(
+        self, anomaly: Anomaly, store: Store, settings: Settings
+    ) -> None:
+        """`temperature` is REMOVED on claude-sonnet-5 and returns a 400.
+
+        This asserted `temperature == 0` until the live run proved
+        AI_AGENT_DESIGN section 2 wrong: the parameter no longer exists on this
+        model class, and every request carrying it fails. See section 11.
+        """
         client = ScriptedClient(
             [
                 Response([tool_use("compare_workers")]),
@@ -276,7 +283,11 @@ class TestDiagnosisLoop:
         )
         diagnose(anomaly, store, settings, client=client, baselines={0: 5.64})
 
-        assert all(c["temperature"] == 0 for c in client.calls)
+        assert client.calls
+        for call in client.calls:
+            assert "temperature" not in call
+            assert "top_p" not in call
+            assert "top_k" not in call
 
 
 class TestNeverRaises:
@@ -474,18 +485,26 @@ class TestTools:
     def test_baseline_tool_distinguishes_change_from_always_slow(
         self, store: Store, settings: Settings
     ) -> None:
-        """The D-22 question, which is the whole product."""
+        """The D-22 question, which is the whole product.
+
+        The tool reports the DELTA half of the rule only. It must not claim a
+        detection, because persistence is the other half: on the live run it
+        told the model ranks 1 and 2 had "changed from their own baseline" when
+        the detector had correctly ignored both, and the model reasoned honestly
+        from that bad number to the wrong fault class. See AI_AGENT_DESIGN
+        section 11, defect 3.
+        """
         changed = ToolRegistry(store, "job_1", {0: 1.0}, settings)
         always = ToolRegistry(store, "job_1", {0: 9.5}, settings)
 
-        assert (
-            "changed"
-            in changed.execute("get_worker_baseline", {"rank": 0})["data"]["interpretation"]
-        )
-        assert (
-            "not degrading"
-            in always.execute("get_worker_baseline", {"rank": 0})["data"]["interpretation"]
-        )
+        over = changed.execute("get_worker_baseline", {"rank": 0})["data"]
+        assert over["exceeds_delta_threshold"] is True
+        assert "NOT by itself a detection" in over["interpretation"]
+        assert str(settings.straggler_persistence_windows) in over["interpretation"]
+
+        under = always.execute("get_worker_baseline", {"rank": 0})["data"]
+        assert under["exceeds_delta_threshold"] is False
+        assert "not degrading" in under["interpretation"]
 
     def test_unknown_tool_returns_error_not_raises(self, store: Store, settings: Settings) -> None:
         result = ToolRegistry(store, "job_1", settings=settings).execute("nope", {})

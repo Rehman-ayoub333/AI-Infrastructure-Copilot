@@ -109,11 +109,20 @@ def _run_loop(
     while True:
         response = client.messages.create(
             model=settings.agent_model,
-            max_tokens=2048,
-            # TEMPERATURE 0. The benchmark has to be reproducible; a sampled
-            # model makes time-to-detect non-reproducible, which destroys the
-            # credibility artifact (AI_AGENT_DESIGN section 1).
-            temperature=0,
+            # Room for thinking AND the response: max_tokens caps their sum, and
+            # thinking is ON BY DEFAULT on this model class. 2048 truncated.
+            max_tokens=4096,
+            # NO `temperature`. AI_AGENT_DESIGN section 2 specifies temperature=0
+            # for reproducibility; that parameter is REMOVED on claude-sonnet-5
+            # and returns 400 -- measured, not assumed (see section 11 of that
+            # doc for the live run that caught it).
+            #
+            # Reproducibility now rests on the parts we control: the detector is
+            # pure statistics and never calls a model, the benchmark scores
+            # detector output only, and the agent runs after the fact to explain.
+            # No benchmark number depends on this call. That was already the
+            # architecture; losing temperature exposes it rather than changing it.
+            thinking={"type": "adaptive"},
             system=system,
             tools=tools,
             messages=messages,
@@ -210,9 +219,48 @@ def _run_loop(
         messages.append({"role": "user", "content": results})
 
         if tool_calls >= settings.agent_max_tool_calls:
-            # Budget exhausted. Force a conclusion from what we have rather than
-            # looping forever, and cap the confidence for it.
+            # Budget exhausted. AI_AGENT_DESIGN section 4 says FORCE A CONCLUSION
+            # from the evidence so far -- not fall back to rules. The first
+            # implementation fell back, which threw away eight real tool results
+            # and replaced a reasoned answer with a template. MEASURED on the
+            # live run: the model batches 2 calls per turn, so it hit 8 calls in
+            # 4 turns and never got to conclude at all.
+            #
+            # One more turn, with tool_choice pinned to submit_diagnosis.
             log.info("agent.budget_exhausted", anomaly_id=anomaly.anomaly_id, tool_calls=tool_calls)
+            messages.append(
+                {
+                    "role": "user",
+                    "content": (
+                        "You have used your entire tool budget. Conclude now from the "
+                        "evidence you have gathered. If it is thin, say so and lower your "
+                        "confidence accordingly -- do not overstate it."
+                    ),
+                }
+            )
+            final = client.messages.create(
+                model=settings.agent_model,
+                max_tokens=4096,
+                thinking={"type": "adaptive"},
+                system=system,
+                tools=tools,
+                tool_choice={"type": "tool", "name": "submit_diagnosis"},
+                messages=messages,
+            )
+            forced = next(
+                (
+                    b
+                    for b in final.content
+                    if getattr(b, "type", None) == "tool_use" and b.name == "submit_diagnosis"
+                ),
+                None,
+            )
+            if forced is not None:
+                diagnosis = _build_diagnosis(
+                    anomaly, forced.input, evidence, attribution, settings, forced=True
+                )
+                if diagnosis is not None:
+                    return diagnosis
             return _forced_conclusion(anomaly, evidence, attribution, settings)
 
 

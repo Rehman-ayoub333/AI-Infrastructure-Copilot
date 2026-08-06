@@ -244,12 +244,31 @@ class ToolRegistry:
         }
         if baseline is None:
             data["note"] = "baseline not established (job shorter than the baseline window)"
-        else:
-            data["interpretation"] = (
-                "changed from its own baseline"
-                if current - baseline > self.settings.straggler_delta_pct
-                else "stable relative to its own baseline -- slow, but not degrading"
+            return _ok("A", data)
+
+        # This is a RUN-WIDE level comparison, and it is only half the rule.
+        # The detector also requires the delta to hold for
+        # straggler_persistence_windows CONSECUTIVE windows.
+        #
+        # MEASURED on a live run: this tool previously reported "changed from
+        # its own baseline" for job_1 ranks 1 AND 2 -- both of which the
+        # detector correctly ignored, because neither sustained it. The model
+        # was being handed a verdict that contradicted the detector's, and it
+        # went and checked two extra workers on the strength of it.
+        over_delta = current - baseline > self.settings.straggler_delta_pct
+        data["exceeds_delta_threshold"] = over_delta
+        data["persistence_windows_required"] = self.settings.straggler_persistence_windows
+        data["interpretation"] = (
+            (
+                "run-wide delta exceeds the trigger. This is NOT by itself a detection: "
+                "the detector also requires the delta to hold for "
+                f"{self.settings.straggler_persistence_windows} consecutive windows. Many "
+                "healthy workers cross this line briefly. Check the anomaly you were given "
+                "for which workers actually sustained it."
             )
+            if over_delta
+            else "stable relative to its own baseline -- slow, perhaps, but not degrading"
+        )
         return _ok("A", data)
 
     def _tool_compare_workers(self) -> dict[str, Any]:

@@ -235,6 +235,89 @@ is the direct answer to "what if it's wrong?"
 
 ---
 
+## 11. Live run observed — 2026-08-06
+
+**First execution against the real model.** Everything before this was a scripted client, which
+cannot test the two things that matter most here: whether the model actually reaches for the
+right tools, and whether it obeys the substrate rule in prose it wrote itself.
+
+| | |
+|---|---|
+| Date | 2026-08-06 |
+| Model | `claude-sonnet-5` |
+| Anomaly | `persistence-job_1-600-rank0` (real detector output) |
+| Turns / tool calls | 5 turns, **7 tool calls** (model batches ~2 per turn) |
+| Tool sequence | `get_worker_baseline(0)` → `get_worker_timeline(0)` → `compare_workers` → `get_worker_baseline(1)` → `get_worker_baseline(2)` → `get_machine_spec` → `get_resource_plan_vs_actual` |
+| Push-back turn | **did not fire** — the model gathered evidence unprompted |
+| Wall clock | **55.1 s** |
+| Tokens | 32,408 in / 4,269 out |
+| Result | `used_fallback=False`, 7-entry evidence chain, 3 alternatives considered |
+
+**It reached for `get_worker_baseline` first, unprompted** — the D-22 tool, exactly as the prompt
+intends. It then checked ranks 1 and 2 *against* the same tool to test whether rank 0 was
+isolated. That is discriminating evidence-gathering, not narration.
+
+### ✅ R-05 verdict: PASS
+
+Two `because` hits, both judged in context and both **Substrate A → Substrate A**:
+
+> *"Pure silent_straggler unique to rank 0 — rejected **because** ranks 1 and 2 show statistically
+> identical baseline-shift magnitudes"*
+
+That is one Substrate A measurement ruling out another. On the Substrate B claim it wrote, unasked:
+
+> *"colocation_interference / gpu_share_contention — **cannot be confirmed since Substrate A ranks
+> have no join key to Substrate B instances**; only noted as plausible cluster-level context, not
+> causal"*
+
+…and used *"consistent with"* for the hardware observation. **The model volunteered the join-key
+limitation in its own words.** No cross-substrate causation was asserted. The four enforcement
+layers held on their first contact with a real model.
+
+### Three defects the live run exposed
+
+**1. `temperature=0` is gone, and §2 of this document was wrong.** `claude-sonnet-5` **removed**
+the `temperature` parameter — passing it returns `400 invalid_request_error: temperature is
+deprecated for this model`. §2 mandated it for reproducibility. It is removed from the code.
+
+The never-raises guarantee is what caught this: the 400 became a fallback diagnosis with
+`used_fallback=True` and no traceback. The safety net worked on its first real failure.
+
+**Reproducibility is not lost, because it never rested here.** The detector is pure statistics and
+never calls a model; the benchmark scores detector output only; the agent runs *after* detection
+to explain. No benchmark number depends on this call. Losing `temperature` exposed that
+architecture rather than changing it.
+
+**2. ⛔ Latency is 55 s against a 15 s p95 budget — 3.7× over.** Not close, and not fixable by
+tuning alone: thinking is on by default on this model class and the model batches tool calls
+across 5 turns. Options, in order of preference: lower `output_config.effort`, cut the tool
+budget, or restate the budget honestly. **This is unresolved and blocks the demo pacing in
+`SYSTEM_DESIGN.md` §5.**
+
+**3. `get_worker_baseline` handed the model a verdict that contradicted the detector.** The tool
+compared *run-wide* median divergence to the baseline — the delta half of D-22 without the
+persistence half. It reported ranks 1 and 2 as having "changed from their own baseline"; the
+detector correctly ignores both. The model reasoned honestly from that and concluded
+`hardware_heterogeneity` ("a correlated shift across three workers, not one straggler") rather
+than `silent_straggler`.
+
+**The model's reasoning was sound; the tool's number was not.** The interpretation string now
+states that exceeding the delta is *not* a detection without sustained persistence. The
+underlying measurement is still run-wide and should be made per-window — **the fix is
+incomplete.**
+
+### What this changes
+
+- Budget exhaustion now forces the **model** to conclude (`tool_choice` pinned to
+  `submit_diagnosis`), per §4. The first implementation fell back to rules instead, discarding
+  eight real tool results and replacing reasoning with a template.
+- `max_tokens` 2048 → 4096. It caps thinking **plus** response together, and thinking is on by
+  default here.
+- `agent_max_tool_calls = 8` is really ~4 turns, because the model batches. Worth restating in
+  turns rather than calls.
+
+---
+
 ## 10. Future improvements
 
 - Multi-anomaly correlation (several stragglers → one machine)

@@ -124,7 +124,7 @@ operator          api/ws        orchestrator      replay   detect   agent   econ
    │                │                │   (detection phase)   │       │       │     │
    │                │◀──ANOMALY──────┤◀──Anomaly─────────────┤       │       │     │
    │                │                ├──diagnose(anomaly)───────────▶│       │     │
-   │                │                │   agent: 2-8 tool calls vs DuckDB     │     │
+   │                │                │   agent: 2-5 tool calls vs DuckDB     │     │
    │                │◀──DIAGNOSIS────┤◀──Diagnosis───────────────────┤       │     │
    │                │                ├──impact──────────────────────────────▶│     │
    │                │◀──COST (1/s)───┤◀──CostImpact──────────────────────────┤     │
@@ -223,7 +223,12 @@ that cannot fail during a five-minute demo.**
 
 - **One asyncio event loop.** The replay stream is the only long-running task.
 - **The agent call is `await`ed off-loop** (`asyncio.to_thread` around the SDK call) so sample
-  streaming does not stall during the 5–15 s diagnosis.
+  streaming does not stall during the diagnosis. That budget is **p95 < 30 s**, derived from the
+  1:35–2:05 agent segment in `DEMO_PLAN.md` rather than chosen; the original 5–15 s was guessed
+  before the model had ever been run. **It is not met — measured median 63 s over five live
+  runs**, so the demo plays a pre-recorded agent run and says so. Off-loop execution is what makes
+  that survivable either way: the stream never stalls, whatever the diagnosis costs.
+  See `AI_AGENT_DESIGN.md` §2, §11b and `demo/RECORDED_RUN.md`.
 - **DuckDB access is synchronous and single-threaded.** Wrap in `to_thread` if profiling shows
   blocking; do not add a pool.
 - **Backpressure:** if the WebSocket send buffer fills, drop `SAMPLE` envelopes (they are

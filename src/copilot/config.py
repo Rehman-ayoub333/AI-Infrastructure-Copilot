@@ -37,10 +37,26 @@ class Settings(BaseSettings):
     anthropic_api_key: str = Field(default="", alias="ANTHROPIC_API_KEY")
     agent_model: str = Field(default="claude-sonnet-5")
     agent_max_tool_calls: int = Field(
-        default=8,
-        description="Bound on the diagnosis loop. Too low and it concludes without evidence; "
-        "too high and it wanders and blows the demo's timing. 8 is roughly 3-4 real "
-        "hypotheses tested.",
+        default=5,
+        description="Bound on the diagnosis loop. MEASURED CORRECTION -- was 8.\n\n"
+        "THIS DID NOT FIX LATENCY, AND THE REASON IS RECORDED HERE SO NOBODY "
+        "RE-DERIVES THE WRONG CONCLUSION. It was cut 8 -> 5 on the theory that "
+        "the first run's 55s came from round trips, since the model batches ~2 "
+        "calls per turn. Five runs afterwards measured 51-75s (median 63s), and "
+        "the FASTEST of them used only 3 calls -- the ceiling never bound. The "
+        "cost is adaptive thinking per turn, not the number of round trips. See "
+        "AI_AGENT_DESIGN section 11b.\n\n"
+        "The ceiling is kept anyway, because it bounds worst-case spend, which "
+        "is a thing it actually does.\n\n"
+        "Why 5 and not fewer: in the observed run the first five calls carry the "
+        "ENTIRE D-22 argument -- worker 0's own baseline, its timeline, the cohort "
+        "comparison, and the controlled check of ranks 1 and 2 that tests whether "
+        "worker 0 is actually isolated. The two calls dropped were Substrate B "
+        "cluster context, which is the least certain material we have and already "
+        "ships with a provenance caveat saying so.\n\n"
+        "Brief and sharp beats long and shallow. Reasoning effort is NOT reduced "
+        "to buy this -- the depth per call is the product; the number of round "
+        "trips is not.",
     )
     agent_enabled: bool = Field(
         default=True,

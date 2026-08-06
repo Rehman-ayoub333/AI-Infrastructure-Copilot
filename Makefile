@@ -1,0 +1,130 @@
+.DEFAULT_GOAL := help
+SHELL := /bin/bash
+VENV := .venv
+
+# Windows venvs put executables in Scripts/, POSIX in bin/. Detect rather than
+# assume: `make setup` creating .venv/Scripts while every other target looks in
+# .venv/bin fails with a confusing "command not found" on a correct install.
+ifeq ($(OS),Windows_NT)
+    PY  := python
+    BIN := $(VENV)/Scripts
+else
+    PY  := python3
+    BIN := $(VENV)/bin
+endif
+
+#: Which job to replay. Substrate A has four: job_1 (the demo -- silent
+#: straggler w0 + loud transient w6), job_2 (NEGATIVE CONTROL, must stay
+#: silent), job_3, job_4 (both unlabelled).
+JOB ?= job_1
+
+.PHONY: help
+help: ## Show this help
+	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
+		awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-22s\033[0m %s\n", $$1, $$2}'
+
+# ---------------------------------------------------------------- setup
+
+$(VENV):
+	$(PY) -m venv $(VENV)
+
+.PHONY: setup
+setup: $(VENV) ## Install all deps and create data dirs
+	$(BIN)/pip install -U pip
+	$(BIN)/pip install -e ".[dev]"
+	mkdir -p data/raw data/processed bench/results
+	cd console && npm install
+	@echo ""
+	@echo "Setup complete. Next: cp .env.example .env && make data-synthetic && make check"
+
+.PHONY: validate
+validate: ## PHASE 0 -- V-01..V-05. Run BEFORE writing any detector code.
+	$(BIN)/python scripts/validate_phase0.py --data $(CLUSTERDATA) --out bench/results/phase0.json
+
+CLUSTERDATA ?= ../clusterdata
+
+.PHONY: data
+data: ## Download and prepare all trace datasets into data/
+	$(BIN)/python -m copilot.replay.fetch --all
+
+.PHONY: data-synthetic
+data-synthetic: ## Generate synthetic traces only (no download, always works)
+	$(BIN)/python -m copilot.replay.fetch --synthetic
+
+# ---------------------------------------------------------------- quality
+
+.PHONY: fmt
+fmt: ## Auto-format and autofix
+	$(BIN)/ruff format src tests
+	$(BIN)/ruff check --fix src tests
+
+.PHONY: lint
+lint: ## Lint (no fixes)
+	$(BIN)/ruff check src tests
+	$(BIN)/ruff format --check src tests
+
+.PHONY: types
+types: ## Typecheck
+	$(BIN)/mypy src
+
+.PHONY: test-fast
+test-fast: ## Unit tests, no LLM, must stay under 10s
+	$(BIN)/pytest tests -m "not llm and not integration" -q
+
+.PHONY: test
+test: ## Full test suite
+	$(BIN)/pytest tests -q
+
+.PHONY: check
+check: lint types test-fast ## THE GATE. Green before any task counts as done.
+	@echo ""
+	@echo "  check passed"
+
+# ---------------------------------------------------------------- run
+
+.PHONY: api
+api: ## Run the API only (:8000)
+	$(BIN)/uvicorn copilot.api.main:app --reload --port 8000
+
+.PHONY: console
+console: ## Run the console only (:5173)
+	cd console && npm run dev
+
+.PHONY: dev
+dev: ## Run API + console together
+	@trap 'kill 0' EXIT; \
+	$(BIN)/uvicorn copilot.api.main:app --reload --port 8000 & \
+	(cd console && npm run dev) & \
+	wait
+
+.PHONY: replay
+replay: ## MILESTONE A. Headless replay + timeline. Usage: make replay JOB=job_1
+	$(BIN)/python -m copilot.replay.cli --job $(JOB) --print-timeline
+
+.PHONY: bench
+bench: ## Run benchmark harness vs. threshold baseline
+	$(BIN)/python -m copilot.bench.harness --out bench/results/latest.json
+	$(BIN)/python -m copilot.bench.report bench/results/latest.json
+
+.PHONY: demo
+demo: ## The exact demo sequence, deterministic
+	$(BIN)/python -m copilot.demo --seed 1337
+
+.PHONY: demo-offline
+demo-offline: ## The demo with the agent forced offline. REHEARSE THIS.
+	COPILOT_AGENT_ENABLED=false $(BIN)/python -m copilot.demo --seed 1337
+
+.PHONY: preflight
+preflight: ## Pre-demo checklist. Run the morning of.
+	bash scripts/preflight.sh
+
+# ---------------------------------------------------------------- misc
+
+.PHONY: clean
+clean: ## Remove build artifacts and caches
+	rm -rf .pytest_cache .mypy_cache .ruff_cache dist build
+	find . -type d -name __pycache__ -prune -exec rm -rf {} +
+
+.PHONY: nuke
+nuke: clean ## clean + remove venv and node_modules (keeps data/)
+	rm -rf $(VENV) console/node_modules

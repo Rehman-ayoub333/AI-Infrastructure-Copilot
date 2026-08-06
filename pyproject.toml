@@ -1,0 +1,115 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "infra-copilot"
+version = "0.1.0"
+description = "Autonomous SRE agent for GPU training fleets"
+readme = "README.md"
+requires-python = ">=3.11"
+
+dependencies = [
+    # data + compute
+    "duckdb>=1.1",
+    "pandas>=2.2",
+    "numpy>=1.26",
+    "scipy>=1.13",
+    "pyarrow>=16.0",
+    # api
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "websockets>=12.0",
+    # models / config / logging
+    "pydantic>=2.8",
+    "pydantic-settings>=2.4",
+    "structlog>=24.4",
+    "python-dotenv>=1.0",
+    # agent
+    "anthropic>=0.40",
+    # cli
+    "typer>=0.12",
+    "rich>=13.7",
+    "httpx>=0.27",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+    "pytest-cov>=5.0",
+    "ruff>=0.6",
+    "mypy>=1.11",
+    "types-requests",
+    "pandas-stubs",
+]
+
+[project.scripts]
+copilot = "copilot.cli:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/copilot"]
+
+# ---------------------------------------------------------------- ruff
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W",   # pycodestyle
+    "F",        # pyflakes
+    "I",        # isort
+    "B",        # bugbear
+    "UP",       # pyupgrade
+    "SIM",      # simplify
+    "RUF",
+    "T20",      # no print() in src -- use structlog
+]
+ignore = [
+    "E501",     # line length handled by formatter
+    "B008",     # FastAPI Depends() in defaults is idiomatic
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["T20"]
+"src/copilot/cli.py" = ["T20"]
+"src/copilot/replay/cli.py" = ["T20"]   # prints the Milestone A timeline
+"src/copilot/demo.py" = ["T20"]
+"src/copilot/bench/report.py" = ["T20"]
+
+# ---------------------------------------------------------------- mypy
+
+[tool.mypy]
+# 3.12, not 3.11, ONLY because numpy >= 2.5 ships stubs using PEP 695 `type`
+# statements, which mypy refuses to parse in 3.11 mode -- it aborts before
+# checking any of our code. Runtime support is still >= 3.11 (see
+# requires-python), and ruff's target-version stays py311, so we still cannot
+# accidentally emit 3.12-only syntax.
+python_version = "3.12"
+files = ["src"]
+strict = false
+warn_unused_configs = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+disallow_untyped_defs = true
+no_implicit_optional = true
+show_error_codes = true
+
+[[tool.mypy.overrides]]
+module = ["duckdb.*", "scipy.*", "structlog.*", "pyarrow.*"]
+ignore_missing_imports = true
+
+# ---------------------------------------------------------------- pytest
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+addopts = "-ra --strict-markers"
+markers = [
+    "llm: test makes a real LLM API call (excluded from test-fast)",
+    "integration: test exercises the full pipeline (excluded from test-fast)",
+    "slow: test takes more than a second",
+]

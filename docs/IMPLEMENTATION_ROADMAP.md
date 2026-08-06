@@ -1,0 +1,241 @@
+# Implementation roadmap
+
+**For Claude Code.** Every task: difficulty · effort · dependencies · priority · success
+criteria.
+
+**Difficulty:** ▪ trivial · ▪▪ routine · ▪▪▪ needs care · ▪▪▪▪ hard, expect iteration
+**Priority:** P0 demo fails without it · P1 demo is weak · P2 if time
+
+**Do not start Phase 1 until Phase 0 passes.**
+
+---
+
+## Phase 0 — Validation gate
+
+**Objective** Prove the corrected algorithm holds across the full dataset, not a 2 % sample.
+**Deliverable** `bench/results/phase0.json` + updated `VALIDATION_REPORT.md`.
+**Effort** 1–2 h (mostly waiting). **Priority** P0. **Blocks everything.**
+
+| ✓ | ID | Task | Diff | Time | Deps | Success criteria |
+|---|---|---|---|---|---|---|
+| ✅ | V-01 | Full divergence, all windows, jobs 1–4 | ▪▪ | 20 m | shell | w0 mean divergence after t=1000 **≥ 6 %**; sustained run ≥ 3 windows — **measured 8.04 %** |
+| ✅ | V-02 | Corrected rule vs job_2 control | ▪▪ | 20 m | V-01 | **zero** detections on job_2; w0 still detected in job_1 — **0 and yes** |
+| ✅ | V-03 | Threshold sweep 400–900 | ▪▪ | 15 m | V-01 | **no** threshold isolates w0 — **`isolating_thresholds: []`** |
+| ✅ | V-04 | CoV corpus episode count | ▪▪▪ | 30 m | — | count recorded — **76/100 jobs, 8614 windows**; rate still queried, §8b |
+| ✅ | V-05 | Substrate B counts | ▪▪ | 20 m | Parquet | ≥500 → viable — **166,515. Substrate B is viable; R-01 does not fire** |
+| ✅ | V-06 | Record all results; remove every `[UNVERIFIED]` | ▪ | 20 m | V-01..05 | `make validate` exits 0 — **exit 0, byte-identical across runs** |
+| ✅ | V-07 | **LOUD path assertion** (added — the gate had no coverage of acceptance case 2) | ▪▪ | — | V-06 | job_1 w6 fires in t=1800–1950; job_2 fires zero. Both proven to fail when broken |
+
+**Gate:** if V-02 or V-03 fails → **stop**, see `RISK_ANALYSIS.md` R-02.
+If V-05 < 500 → drop Substrate B, see R-01.
+
+**PHASE 0 PASSED.** All five critical assertions hold. Numbers in
+`VALIDATION_REPORT.md` §6; raw output in `bench/results/phase0.json`.
+
+---
+
+## Phase 1 — Core backend
+
+**Objective** A headless pipeline that detects worker 0 in job_1 and stays silent on job_2.
+**Deliverable** `make replay JOB=job_1` prints a correct timeline. **This is Milestone A.**
+**Effort** 22–28 h. **Priority** P0.
+
+| ✓ | ID | Task | Diff | Time | Deps | Success criteria |
+|---|---|---|---|---|---|---|
+| 🔶 | T-01 | `make setup` green on clean clone | ▪▪▪ | 2–3 h | — | Python deps resolve, venv + editable install green. **`make` itself is absent on this box** and the console half (`shadcn@canary`, Tailwind v4, fonts) is **not yet run** — see note |
+| ✅ | T-02 | `models.py` finalise | ▪▪ | 1.5 h | — | every `Metric` cites a column; `IncidentLabel.derived` mandatory (no default); frozen samples; **added `Anomaly.anomaly_class`** so the benchmark can split |
+| ✅ | T-03 | `config.py` from validation | ▪ | 1 h | V-06 | every field documents unit + source; `resolved_detection_config()` + `log_resolved_config()`; added `clusterdata_dir` |
+| ✅ | T-04 | `store.py` — schema, cohort stats | ▪▪▪ | 4 h | T-02 | window is `[start,end)`; **median/MAD not mean/stdev**; Arrow bulk insert. 100k insert ≈ 0.3 s warm — see note on the 1 s budget |
+| ✅ | T-05 | `adapters/minibatch.py` | ▪▪ | 2.5 h | T-04 | job_1 → exactly 3000 samples, 10 workers × 300 ts, ts ∈ [1,2988]; **handles ragged job_2** via `CohortProfile` |
+| ✅ | T-06 | `replay/engine.py` virtual clock | ▪▪ | 2 h | T-05 | deterministic under seed; sync `run()` does not sleep; only `stream()` paces |
+| ✅ | T-07 | `detect/divergence.py` | ▪▪▪ | 3 h | T-04 | recounts cohort **after** dropping zero-variance ranks; guards MAD=0 and cohort-median=0; abstains with a reason |
+| ✅ | T-08 | **`detect/persistence.py`** | ▪▪▪▪ | 4 h | T-07 | **all four acceptance cases pass**, and match the gate exactly on all four jobs |
+| ✅ | T-09 | `detect/pipeline.py` | ▪▪ | 1.5 h | T-08 | `reset()` clears baselines; sorted by score; owns the 120 s non-overlapping window loop |
+| ✅ | T-10 | `replay/cli.py` + `make replay` | ▪▪ | 2 h | T-09 | timeline prints baselines, onset, class, TTD, verdict; `JOB=` wired; Makefile made cross-platform |
+| ✅ | T-11 | Tests for T-04…T-09 | ▪▪▪ | 4 h | T-09 | 66 passed / 31 skipped in **9.4 s**; lint, format and mypy all green |
+
+**T-08 acceptance — the four cases that define the project**
+
+| | Case | Required | Measured |
+|---|---|---|---|
+| ✅ | job_1 w0 | `SILENT`, onset ∈ [500, 1100] s | **onset t=600**, baseline 5.64 %, run of exactly 3, TTD 360 s |
+| ✅ | job_1 w6 | `LOUD` ≈ 1800–1950 s | **t=1811–1881**, peak 2.35× cohort median; no SILENT emission |
+| ✅ | job_1 w1 | **nothing** | **nothing** |
+| ✅ | job_2 | **zero anomalies, whole run** | **zero**, w5 baseline +8.6 % and never flagged |
+
+**If any of the four fails, stop and fix before proceeding.** They are the product.
+
+**MILESTONE A REACHED.** `python -m copilot.replay.cli --job job_1` prints a correct timeline and
+exits 0. Verified against `bench/results/phase0.json`: the detector and the independent gate
+implementation agree on the detected-worker set for **all four jobs**.
+
+Two things T-01 does not yet cover, both flagged rather than quietly dropped:
+
+1. **`make` is not installed on this machine** (no binary; `choco` needs elevation). Every target
+   was verified by invoking the underlying command through `.venv/Scripts/python`. The Makefile
+   now detects `Scripts/` vs `bin/` so it works on both platforms once `make` exists.
+2. **The console half of `make setup` has not been run** — `npm install`, `shadcn@canary`,
+   Tailwind v4 and fonts are untouched. Nothing in Phase 1 needs them; Phase 7 does.
+
+---
+
+## Phase 2 — Benchmark
+
+**Objective** The credibility artifact. **Deliverable** `make bench` → comparison table.
+**Effort** 10–13 h. **Priority** P0. **Do this before the agent** — it is worth more.
+
+| ID | Task | Diff | Time | Deps | Success criteria |
+|---|---|---|---|---|---|
+| T-12 | `bench/labels.py` derivation + README cross-check | ▪▪▪ | 3 h | T-09 | every label `derived=True` + method; disagreements logged not dropped |
+| T-13 | `bench/baseline.py` with 400–900 sweep | ▪▪ | 2.5 h | T-12 | reports **best-case** F1; detects LOUD; fails to isolate w0 |
+| T-14 | `bench/harness.py` | ▪▪▪ | 3 h | T-13 | scores split by class; job_2 FP count for both; **< 3 min** |
+| T-15 | `bench/report.py` | ▪▪ | 2 h | T-14 | screenshot-ready table; embeds config + git SHA + dataset checksums |
+| T-16 | Tests | ▪▪ | 2 h | T-15 | TTD from onset; deadline symmetric |
+
+---
+
+## Phase 3 — Attribution (Substrate B)
+
+**Objective** Make root cause founded rather than illustrative.
+**Effort** 12–16 h. **Priority** P1. **Gated on V-05 ≥ 500 cohorts.**
+
+| ID | Task | Diff | Time | Deps | Success criteria |
+|---|---|---|---|---|---|
+| T-17 | CSV → Parquet conversion (one-time) | ▪▪ | 2 h | V-05 | uses `.header` names; filters applied; < 500 MB output |
+| T-18 | `adapters/pai.py` cohort extraction | ▪▪▪ | 4 h | T-17 | `task_name='worker'`, `inst_num≥4`, `cap_gpu>0`, `gpu_wrk_util>0` |
+| T-19 | `attribution/context.py` | ▪▪▪ | 4 h | T-18 | zero orphans; **never joins on `inst_id`**; co-location + GPU-sharing peers |
+| T-20 | Substrate B cohort detection (reuse T-07/T-08) | ▪▪ | 2 h | T-19 | same algorithm, duration spread signal |
+| T-21 | Tests | ▪▪ | 2 h | T-20 | join integrity; filter correctness |
+
+---
+
+## Phase 4 — AI agent
+
+**Objective** Diagnosis with a visible evidence chain.
+**Effort** 14–18 h. **Priority** P0.
+
+| ID | Task | Diff | Time | Deps | Success criteria |
+|---|---|---|---|---|---|
+| T-22 | `agent/tools.py` — 8 tools | ▪▪▪ | 4 h | T-19 | ≤ 800 tokens/result; `provenance` on Substrate B; errors return, never raise |
+| T-23 | `agent/prompts.py` | ▪▪▪ | 3 h | T-22 | contains all 8 required elements incl. **the substrate rule** |
+| T-24 | `agent/diagnose.py` loop | ▪▪▪▪ | 5 h | T-23 | ≥2 tool calls; push-back turn; ≤8 calls; evidence populated; **never raises** |
+| T-25 | `agent/fallback.py` | ▪▪ | 2 h | T-22 | valid `Diagnosis` for every anomaly type; confidence ≤ 0.6 |
+| T-26 | Tests (mocked client) | ▪▪▪ | 3 h | T-25 | asserts ≥2 calls, evidence chain, graceful fallback |
+
+---
+
+## Phase 5 — Cost & remediation
+
+**Effort** 6–8 h. **Priority** P0 (cost) / P1 (runbook).
+
+| ID | Task | Diff | Time | Deps | Success criteria |
+|---|---|---|---|---|---|
+| T-27 | `economics/cost.py` | ▪▪ | 3 h | T-24 | measured degradation; clamps at 1.0; `estimated` set correctly; **cited price** |
+| T-28 | `remediate/runbook.py` | ▪▪ | 3 h | T-27 | real ids in every command; `automatable` only on LOW; verify-first below 0.5 confidence |
+| T-29 | Tests | ▪▪ | 2 h | T-28 | no generic steps; clamp cases |
+
+---
+
+## Phase 6 — API
+
+**Effort** 8–10 h. **Priority** P0.
+
+| ID | Task | Diff | Time | Deps | Success criteria |
+|---|---|---|---|---|---|
+| T-30 | `api/main.py` + startup validation | ▪▪ | 2 h | T-28 | fails fast on missing data; logs resolved config |
+| T-31 | `orchestrator/` state machine | ▪▪▪ | 4 h | T-30 | BASELINE phase emitted; agent runs **off-loop** |
+| T-32 | `api/ws.py` batched streaming | ▪▪▪ | 3 h | T-31 | ≤20 msg/s; drops only `SAMPLE`; **`GROUND_TRUTH` after `DIAGNOSIS`** |
+| T-33 | `api/routes.py` + tests | ▪▪ | 2 h | T-32 | ordering assertion passes |
+
+---
+
+## Phase 7 — Frontend
+
+**Objective** One screen a judge understands in five seconds.
+**Effort** 26–34 h. **Priority** P0. **Make it correct in grey before beautiful.**
+
+| ID | Task | Diff | Time | Deps | Success criteria |
+|---|---|---|---|---|---|
+| F-01 | Foundation: `cn`, formatters, store, `useAct` | ▪▪ | 3 h | T-33 | `act` derived, never assigned |
+| F-02 | **`useSampleBuffer`** ring buffer | ▪▪▪ | 3 h | F-01 | hard cap 300; **stable array reference**; bucketed averaging |
+| F-03 | `useStream` + reconnect | ▪▪ | 2 h | F-02 | holds last frame on drop |
+| F-04 | `shadcn@canary` primitives, restyled | ▪▪ | 2 h | — | 4px radius, no shadows, our tokens |
+| F-05 | `Panel`, `StatusBar`, `CohortGrid`, `WorkerCell` | ▪▪ | 4 h | F-04 | **10 cells not 64**; grid throttled 10 Hz |
+| F-06 | **`BaselinePanel`** | ▪▪▪ | 3 h | F-05 | shows baseline vs current for **all** workers, including un-flagged |
+| F-07 | `DivergenceChart` | ▪▪▪ | 4 h | F-02 | **fixed Y domain**; ≤300 points; delta band |
+| F-08 | `DiagnosisPanel`, `ConfidenceArc`, `EvidenceChain`, `EvidenceEntry` | ▪▪▪ | 5 h | F-05 | evidence staggers 40 ms; contradictions prominent; `used_fallback` visible |
+| F-09 | `CostMeter`, `RunbookPanel`, `GroundTruthBadge` | ▪▪▪ | 4 h | F-08 | odometer; `ESTIMATED` chip; emerald exactly once |
+| F-10 | Choreography pass, acts 0–5 | ▪▪▪ | 4 h | F-09 | the three **non-events** are visible as non-events |
+| F-11 | Hardening: profile, projector, offline, reduced-motion | ▪▪▪ | 4 h | F-10 | 16 ms frames; `CostMeter` doesn't re-render on samples; runs with network off |
+
+---
+
+## Phase 8 — Demo & submission
+
+**Effort** 10–12 h. **Priority** P0.
+
+| ID | Task | Diff | Time | Deps | Success criteria |
+|---|---|---|---|---|---|
+| D-01 | `make demo` deterministic offline | ▪▪ | 2 h | F-11 | 3 consecutive identical runs; no traceback ever |
+| D-02 | **Record backup video** | ▪▪ | 2 h | D-01 | full 3-min + 20-s reveal clip |
+| D-03 | Metrics slide from `make bench` | ▪ | 1 h | T-15 | unedited screenshot |
+| D-04 | Deck per `DEMO_PLAN.md` | ▪▪ | 3 h | D-03 | ≤6 slides |
+| D-05 | README + repro instructions | ▪▪ | 2 h | D-01 | verified on clean clone, ≤5 commands |
+| D-06 | Rehearse ×3 with timer | ▪ | 2 h | D-04 | under 3:00 every time |
+| D-07 | Submit **2 h early** | ▪ | 1 h | D-06 | — |
+
+---
+
+## Effort summary
+
+| Phase | Hours | Priority |
+|---|---|---|
+| 0 Validation | 1–2 | P0 gate |
+| 1 Core backend | 22–28 | P0 |
+| 2 Benchmark | 10–13 | P0 |
+| 3 Attribution | 12–16 | P1 |
+| 4 Agent | 14–18 | P0 |
+| 5 Cost & remediation | 6–8 | P0/P1 |
+| 6 API | 8–10 | P0 |
+| 7 Frontend | 26–34 | P0 |
+| 8 Demo | 10–12 | P0 |
+| **Total** | **109–141 h** | |
+
+**Solo across 7 days = 16–20 h/day. Not viable.** Either recruit two people or cut now.
+
+---
+
+## Scope triage — decide day 1, not day 5
+
+| Cut | Saves | Lose | When |
+|---|---|---|---|
+| Phase 3 attribution | 12–16 h | Root-cause becomes illustrative; agent still explains from Substrate A | **First cut.** Also automatic if V-05 fails. |
+| Runbook (T-28) → static templates | 3 h | Less impressive, still concrete | Second |
+| CoV corpus (V-04 + labels) | 4 h | Smaller corpus; report per-case | Third |
+| Frontend acts 4–5 polish | 4 h | Softer payoff | Late, cheap to restore |
+| Substrate B entirely | 20 h | Scale story gone | Last resort |
+
+**Never cut:** T-07 divergence · **T-08 persistence** · T-12–T-15 benchmark · T-24 agent loop ·
+T-27 cost · F-06 BaselinePanel · F-07 chart · D-01 offline demo · D-02 backup video.
+
+**F-06 is on the never-cut list deliberately.** Without `BaselinePanel` the central insight —
+why we stay silent on the always-slow worker — is invisible and must be explained in words.
+On screen it is self-evident, and it is the segment that separates this from a threshold tool.
+
+---
+
+## Critical path
+
+```
+V-01..V-06 → T-02 → T-04 → T-05 → T-07 → T-08 → T-10   [Milestone A: headless proof]
+                                              ↓
+                                    T-12 → T-14 → T-15  [Milestone B: benchmark]
+                                              ↓
+                                    T-22 → T-24         [Milestone C: agent]
+                                              ↓
+                              T-31 → T-32 → F-02 → F-07 → F-10  [Milestone D: the clip]
+                                              ↓
+                                          D-01 → D-02   [Milestone E: safe to demo]
+```
+
+**Record the backup video the moment Milestone D lands.** Not on the last day.

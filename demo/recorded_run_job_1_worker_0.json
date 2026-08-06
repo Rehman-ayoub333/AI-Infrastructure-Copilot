@@ -1,0 +1,97 @@
+{
+  "recorded_at": "2026-08-06T18:20:00Z",
+  "recorded_run": true,
+  "provenance_doc": "demo/RECORDED_RUN.md",
+  "model": "claude-sonnet-5",
+  "agent_max_tool_calls": 8,
+  "detection_config": {
+    "window_size_s": 120.0,
+    "window_stride_s": 120.0,
+    "min_ranks_for_cohort": 4,
+    "min_variance_for_window": 1e-06,
+    "straggler_min_divergence_pct": 8.0,
+    "straggler_delta_pct": 5.0,
+    "straggler_baseline_windows": 5,
+    "straggler_persistence_windows": 3,
+    "loud_transient_multiplier": 1.5
+  },
+  "elapsed_s": 63.03,
+  "job_id": "job_1",
+  "anomaly": {
+    "anomaly_id": "persistence-job_1-600-rank0",
+    "detected_ts": 960.0,
+    "onset_ts": 600.0,
+    "detector": "persistence",
+    "anomaly_class": "silent",
+    "job_id": "job_1",
+    "suspect_node": null,
+    "suspect_device": null,
+    "suspect_rank": 0,
+    "metric": "iteration_time_norm",
+    "score": 0.6612128774897046,
+    "severity": "critical",
+    "summary": "SILENT straggler: rank 0 is 12.3% above the cohort median, +6.6pp above its own baseline of 5.6%, sustained 3 consecutive windows",
+    "context": {
+      "divergence_pct": 12.252,
+      "baseline_divergence_pct": 5.64,
+      "delta_pp": 6.612,
+      "run_length_windows": 3,
+      "cohort_median": 428.5,
+      "delta_threshold_pp": 5.0,
+      "persistence_windows": 3
+    }
+  },
+  "diagnosis": {
+    "diagnosis_id": "diag-persistence-job_1-600-rank0",
+    "anomaly_id": "persistence-job_1-600-rank0",
+    "created_ts": 960.0,
+    "fault_class": "silent_straggler",
+    "culprit_node": null,
+    "culprit_device": null,
+    "culprit_rank": 0,
+    "confidence": 0.55,
+    "explanation": "Rank 0 genuinely changed from its own baseline (5.64% -> sustained >12pp divergence for 3+ consecutive windows starting at t=600s), so this is a real degradation and not just a chronically-slow worker -- confirmed by get_worker_baseline's own before/after comparison. Ranks 1-2 show similarly elevated peak divergence (17% for rank 1) but don't sustain long enough to trip the persistence gate, hinting at a possible shared cause (e.g. colocation) affecting a subset of workers, but Substrate B (node/placement data) is unavailable to confirm this, so I'm not calling colocation_interference outright.",
+    "evidence": [
+      {
+        "step": 1,
+        "tool": "get_worker_baseline",
+        "query": {
+          "rank": 0
+        },
+        "finding": "Rank 0: baseline 5.64%, peak 14.35%, longest run 3/3 consecutive windows over both gates -- CHANGED from its own baseline.",
+        "supports_hypothesis": true
+      },
+      {
+        "step": 2,
+        "tool": "compare_workers",
+        "query": {},
+        "finding": "Cohort median 429.0; most divergent is rank 0 at 10.96%.",
+        "supports_hypothesis": true
+      },
+      {
+        "step": 3,
+        "tool": "get_worker_timeline",
+        "query": {
+          "rank": 0
+        },
+        "finding": "Rank 0: 300 samples (43 shown) of worker vs cohort median.",
+        "supports_hypothesis": true
+      },
+      {
+        "step": 4,
+        "tool": "get_worker_baseline",
+        "query": {
+          "rank": 1
+        },
+        "finding": "Rank 1: baseline 4.34%, peak 17.14%, longest run 2/3 consecutive windows over both gates -- no sustained change from its own baseline.",
+        "supports_hypothesis": true
+      }
+    ],
+    "alternatives_considered": [
+      "hardware_heterogeneity: ruled out because get_worker_baseline explicitly shows a CHANGE from rank 0's own baseline, not a static offset -- a permanently-slower GPU would show flat elevated divergence from t=0, not a step up at t=600s.",
+      "colocation_interference: considered because ranks 0-2 all show elevated divergence vs the rest of the cohort (compare_workers), suggesting a shared factor, but rank 1's excursions don't sustain 3 consecutive windows and Substrate B (placement/node data) is unavailable to confirm shared physical resource, so this stays unconfirmed rather than being asserted.",
+      "transient spike/noise: ruled out by get_worker_timeline showing sustained elevation after t=600 rather than a single brief spike, and by the detector's persistence gate already filtering for exactly this."
+    ],
+    "used_fallback": false
+  }
+}

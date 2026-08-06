@@ -1,0 +1,135 @@
+@import "tailwindcss";
+
+/* ══════════════════════════════════════════════════════════════════════════
+   THE INSTRUMENT — theme tokens
+   Canonical definition: docs/DESIGN.md. Change there first, then here.
+
+   Two rules this file encodes:
+     1. Nominal is UNLIT. Healthy is grey, not green.
+     2. Five semantic colours, one meaning each. Never reuse.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+@theme {
+  /* ---- surfaces ---------------------------------------------------------
+     Not pure #000: projectors crush black and panel edges disappear. */
+  --color-base: #0a0b0d;
+  --color-panel: #101216;
+  --color-elevated: #171a1f;
+  --color-hairline: #20242b;
+  --color-strong: #2c3138;
+
+  /* ---- text (contrast ratios measured against --color-base) ------------- */
+  --color-fg: #f2f4f7; /* 17:1  — values, headings */
+  --color-fg-secondary: #98a2b3; /*  7.4:1 — labels */
+  --color-fg-tertiary: #5a626e; /*  3.4:1 — units only. NEVER for read-critical text. */
+
+  /* ---- the semantic five ------------------------------------------------ */
+  --color-nominal: #3d4451; /* healthy. unlit. the 95% case.        */
+  --color-warn: #f5a524; /* a detector fired.        act 1       */
+  --color-agent: #22d3ee; /* the agent is reasoning.  act 2       */
+  --color-critical: #f04438; /* money burning.           act 3       */
+  --color-confirmed: #12b76a; /* ground truth match. ONCE. act 5      */
+
+  /* ---- type ------------------------------------------------------------- */
+  /* Family names come from Fontsource, not the `geist` npm package.
+     Variable sans exposes "Geist Variable"; static mono exposes "Geist Mono". */
+  --font-sans: "Geist Variable", "Geist", "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, "SF Mono", monospace;
+
+  --text-micro: 11px;
+  --text-label: 12px;
+  --text-body: 13px;
+  --text-body-lg: 15px;
+  --text-metric: 22px;
+  --text-metric-lg: 34px;
+  --text-hero: 56px; /* the cost meter. nothing else. */
+
+  /* ---- motion -----------------------------------------------------------
+     expo-out is the curve that separates expensive-feeling UI from default.
+     Fast start, long soft settle. Costs nothing. */
+  --ease-expo-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --duration-micro: 120ms;
+  --duration-panel: 240ms;
+  --duration-reveal: 600ms;
+  --duration-beat: 900ms;
+
+  /* ---- geometry ---------------------------------------------------------- */
+  --radius-panel: 8px;
+  --radius-inner: 4px;
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   base
+   ══════════════════════════════════════════════════════════════════════════ */
+
+html,
+body,
+#root {
+  height: 100%;
+  overflow: hidden; /* nothing scrolls except EvidenceChain */
+}
+
+body {
+  background: var(--color-base);
+  color: var(--color-fg);
+  font-family: var(--font-sans);
+  /* Tabular numerals globally: without this the cost meter jitters sideways
+     as it ticks, at exactly the moment you want attention on it. */
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Instrument grain. The ONE decorative effect that earns its place: it kills
+   banding across large dark surfaces and reads as panel texture rather than
+   as an effect. Keep it at or below 3% — if you can consciously see it,
+   it is too strong. */
+.grain::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 50;
+  opacity: 0.03;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* Act 0 only. A 3s ±4% opacity oscillation on nominal cells.
+   The single permitted non-diegetic animation, because "this screen is live,
+   not frozen" is itself information. */
+@keyframes breathe {
+  0%,
+  100% {
+    opacity: 0.82;
+  }
+  50% {
+    opacity: 0.9;
+  }
+}
+
+.breathe {
+  animation: breathe 3s var(--ease-expo-out) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* Reduce motion; never remove the state change itself. */
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Never a scrollbar the judge can see. */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--color-hairline);
+  border-radius: 3px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}

@@ -1,0 +1,244 @@
+# AI agent design
+
+**The agent is the answer to "is this just a wrapper?"** Design it so that question answers
+itself on screen.
+
+**Non-negotiable:** the LLM **never detects**. Detection is median/MAD + persistence (M-05,
+M-06). The agent runs *after* a detector fires and answers a different question: **why**.
+
+---
+
+## 1. Why the LLM is not in the detection path
+
+Three independent reasons — say all three on stage.
+
+1. **Cost.** Detection runs on every window forever. An LLM call per window is unaffordable and
+   dishonest to claim as production-viable.
+2. **Correctness.** Cross-rank robust statistics is a task statistics does *better* than a
+   language model. Putting an LLM there would be worse *and* more expensive.
+3. **Reproducibility.** The benchmark must be deterministic. A sampled model in the detection
+   path makes time-to-detect non-reproducible, which destroys the credibility artifact.
+
+**What the LLM is genuinely good at, and is used for:** correlating heterogeneous evidence into
+a causal story, and knowing which evidence would *discriminate* between competing hypotheses.
+
+---
+
+## 2. Agent contract
+
+```
+diagnose(anomaly: Anomaly, store: Store) -> Diagnosis
+```
+
+| Property | Value |
+|---|---|
+| Model | `claude-sonnet-5` |
+| Temperature | **0** (reproducibility) |
+| Max tool calls | 8 (`agent_max_tool_calls`) |
+| Min tool calls | **2**, enforced by a push-back turn |
+| Wall-clock budget | < 15 s (demo pacing) |
+| Network failure | → deterministic fallback, `used_fallback=True` |
+| Raises | **never** — all exceptions become a fallback diagnosis |
+
+---
+
+## 3. Tool inventory
+
+Every tool returns real columns. Substrate B tools carry `provenance`.
+
+| # | Tool | Substrate | Returns | Discriminates |
+|---|---|---|---|---|
+| T1 | `compare_workers` | A | per-worker median + divergence over a range | is the suspect an outlier, or did the whole cohort shift? |
+| T2 | `get_worker_timeline` | A | suspect vs cohort median series | **persistent vs transient** — determines `AnomalyClass` |
+| T3 | `get_worker_baseline` | A | the worker's own baseline divergence + delta | **was it always slow, or did it change?** — the D-22 question |
+| T4 | `get_machine_context` | B | `machine_num_worker`, `load_1`, `cpu_iowait`, `machine_gpu` | host oversubscribed vs device fault |
+| T5 | `get_colocated_instances` | B | peers on the same machine, overlapping lifetimes | is a co-tenant responsible? |
+| T6 | `get_gpu_sharing` | B | peers on the same `machine` + `gpu_name` | GPU-share contention vs host interference |
+| T7 | `get_resource_plan_vs_actual` | B | `plan_gpu` vs `gpu_wrk_util`, cpu, mem | resource mismatch; reclaimable capacity |
+| T8 | `get_machine_spec` | B | `gpu_type`, `cap_gpu` | `MISC` (K40m/K80/M60) vs V100/T4 — hardware heterogeneity |
+
+**T3 is the most important tool and did not exist before validation.** It answers the question
+that separates job_1 worker 0 from job_2 worker 5, and the whole detection correction (D-22)
+rests on it. The agent must be able to reason about it explicitly.
+
+### Tool result envelope
+
+```json
+{ "ok": true,
+  "substrate": "B",
+  "provenance": "tier_b_cluster_context",
+  "caveat": "same cluster, different jobs; NOT linked to the Substrate A worker",
+  "data": { }
+}
+```
+
+**Token budget.** Every tool downsamples, aggregates, and rounds. Hard cap ~800 tokens per
+result. An agent that blows its context on raw rows is useless, and the console cannot render a
+50-row dump anyway.
+
+**Errors never raise.** `{"ok": false, "error": "..."}` lets the model recover and try something
+else instead of killing the diagnosis mid-demo.
+
+---
+
+## 4. Reasoning workflow
+
+```
+  Anomaly
+     │
+     ▼
+  ┌─────────────────────────────────────────────────────────────┐
+  │ TURN 1 — orient                                              │
+  │   system prompt + anomaly + detector context                 │
+  │   model forms an initial hypothesis                          │
+  └────────────────────────┬────────────────────────────────────┘
+                           ▼
+  ┌─────────────────────────────────────────────────────────────┐
+  │ LOOP (2–8 calls)                                             │
+  │   1. choose the tool whose result would DISCRIMINATE between │
+  │      the leading hypothesis and its alternatives             │
+  │   2. execute → append Evidence{tool, query, finding,          │
+  │                                supports_hypothesis}          │
+  │   3. if contradicted → revise hypothesis, continue           │
+  │      if confirmed and sufficient → conclude                  │
+  └────────────────────────┬────────────────────────────────────┘
+                           ▼
+  ┌─────────────────────────────────────────────────────────────┐
+  │ CONCLUDE — structured JSON                                   │
+  │   fault_class, culprit_*, confidence, explanation,           │
+  │   alternatives_considered[]                                  │
+  └────────────────────────┬────────────────────────────────────┘
+                           ▼
+                       Diagnosis
+```
+
+**Guard rails**
+
+| Guard | Behaviour |
+|---|---|
+| Concludes before 2 tool calls | one push-back turn: *"you have not gathered evidence yet"*. Then accept. |
+| Exceeds 8 calls | force conclusion from evidence so far, cap confidence at 0.5 |
+| Malformed JSON | one repair turn, then fallback |
+| Any exception | fallback, `used_fallback=True` |
+
+**Never loop more than one repair.** A retry storm on stage is worse than a fallback.
+
+---
+
+## 5. Prompt architecture
+
+Three parts, all in `agent/prompts.py` so they can be diffed without touching loop logic.
+
+### System prompt — required content
+
+1. **Role.** Experienced SRE on call for a GPU training cluster.
+2. **Task.** A statistical detector fired. Determine root cause and name the culprit.
+3. **Method.** Hypothesise → identify *discriminating* evidence → query → evaluate honestly →
+   repeat.
+4. **Fault vocabulary** — the seven evidenced classes only. *"Use `unknown` rather than forcing
+   a poor fit."*
+5. **The substrate rule** — verbatim:
+   > *Substrate B results describe the same cluster but different jobs. You may use them to
+   > reason about plausible causes. You must NOT state that a Substrate B fact caused the
+   > Substrate A anomaly. Say "consistent with" or "the cluster shows", never "because".*
+6. **Calibration.** *"Report calibrated confidence. If you are 60 % sure, say 60 %. An
+   overconfident wrong answer is worse than an uncertain right one. Do not inflate to sound
+   authoritative."*
+7. **Discriminating evidence.** *"Evidence that could only be explained by one hypothesis is
+   worth far more than evidence consistent with several. Prefer tools that rule things out."*
+8. **Output.** 2–3 sentence explanation for someone woken at 3 a.m. Specific. Actionable.
+
+### Anomaly template
+Detector, class (SILENT/LOUD), job, suspect rank, divergence, **baseline divergence and delta**,
+run length, cohort median, timestamp.
+
+### Conclusion schema
+Strict JSON. Parsed with pydantic; a parse failure triggers the single repair turn.
+
+---
+
+## 6. Safety constraints
+
+| # | Constraint | Enforcement |
+|---|---|---|
+| S1 | **Never asserts cross-substrate causation** | prompt §5 + `provenance` on every result + console chip |
+| S2 | **Never detects anomalies** | agent is only ever invoked with an existing `Anomaly` |
+| S3 | **Never executes anything** | tools are read-only by construction; no write tool exists |
+| S4 | **Confidence never post-processed upward** | code review; `min()` only, never `max()` |
+| S5 | **Bounded cost** | ≤ 8 tool calls, ≤ 15 s, temperature 0 |
+| S6 | **No PII / secrets in context** | dataset is already desensitised; never inject env vars |
+| S7 | **Deterministic under failure** | fallback is pure rules |
+| S8 | **Fallback is visible, never hidden** | `used_fallback` surfaced as an `OFFLINE` chip |
+| S9 | **Not a chatbot** | no free-text user input path into the agent, at all |
+
+**S9 deserves emphasis.** There is no "ask the agent" box in the product. The agent is invoked
+by a detector, not by a person. That is a deliberate product decision and a scoring argument —
+a chat box would reframe the whole thing as a wrapper.
+
+---
+
+## 7. Fallback design
+
+Deterministic rules, used when `agent_enabled=false`, no API key, or any failure.
+
+| Anomaly signature | Fault class |
+|---|---|
+| SILENT + high `machine_num_worker` | `COLOCATION_INTERFERENCE` |
+| SILENT + `plan_gpu` < 100 + GPU-sharing peers | `GPU_SHARE_CONTENTION` |
+| SILENT + `gpu_type == MISC` | `HARDWARE_HETEROGENEITY` |
+| SILENT + high `cpu_iowait` | `IO_STARVATION` |
+| SILENT + no supporting signal | `SILENT_STRAGGLER` |
+| LOUD | `SILENT_STRAGGLER` + `anomaly_class=LOUD` |
+| otherwise | `UNKNOWN` |
+
+`used_fallback=True`, **confidence capped at 0.6**. It should not pretend to the agent's
+certainty, and a visible confidence drop is an honest signal rather than a weakness.
+
+**Rehearse this path.** Pull the API key, run `make demo-offline`, confirm nothing visibly
+breaks. This is the cheapest insurance in the project.
+
+---
+
+## 8. Evidence chain as a demo asset
+
+The chain is rendered live, one entry at a time, staggered 40 ms. It is the single clearest
+proof the system reasons rather than templates.
+
+**Design implications on the agent, not just the UI**
+
+- Findings must be **one short sentence**. Long findings are unreadable at 10 m.
+- `supports_hypothesis=false` entries are rendered **more prominently**. Instruct the model to
+  report contradicting evidence explicitly rather than quietly moving on.
+- `alternatives_considered` must be non-empty. Judges consistently find ruled-out hypotheses
+  more persuasive than the conclusion.
+- Tool *arguments* are rendered as texture (mono, small). They signal "real query" without
+  needing to be read.
+
+---
+
+## 9. Evaluation
+
+The agent is **not** scored on detection — the detector owns that. It is scored on:
+
+| Metric | Target | Method |
+|---|---|---|
+| Tool calls before conclusion | ≥ 2 (median 3–4) | logged per run |
+| Correct fault class | ≥ 70 % on Substrate B labelled cases | vs derived labels |
+| Confidence calibration | mean confidence ≈ accuracy (±0.15) | reliability check across runs |
+| Contradicting evidence surfaced | ≥ 1 in ≥ 50 % of runs | logged |
+| Fallback correctness | valid `Diagnosis` for every anomaly type | unit tests |
+| Latency | p95 < 15 s | logged |
+
+**Calibration is the one to lead with.** *"Our agent's stated confidence matches its actual
+accuracy"* is a stronger claim to an infrastructure audience than a raw accuracy number, and it
+is the direct answer to "what if it's wrong?"
+
+---
+
+## 10. Future improvements
+
+- Multi-anomaly correlation (several stragglers → one machine)
+- Historical memory: "this machine caused three incidents this week"
+- Self-critique pass before concluding
+- Fine-tuned small model for the classification step, LLM only for narrative
+- Tool for cross-job cohort comparison (same `group` tag in `pai_group_tag_table`)

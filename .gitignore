@@ -1,0 +1,41 @@
+# python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# node
+node_modules/
+console/dist/
+.vite/
+
+# secrets
+.env
+.env.local
+
+# data -- traces are large; never commit them
+data/
+!data/.gitkeep
+
+# benchmark output -- keep the directory, ignore the runs
+bench/results/*
+!bench/results/.gitkeep
+
+# local db
+*.duckdb
+*.duckdb.wal
+
+# os / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

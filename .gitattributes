@@ -1,0 +1,5 @@
+# Normalise line endings in the repo; check out native. Without this every
+# file shows as modified on a Windows checkout and diffs become unreadable.
+* text=auto eol=lf
+*.png binary
+*.parquet binary

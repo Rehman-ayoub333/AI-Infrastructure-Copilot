@@ -70,6 +70,49 @@ it fires, a detector is miscalibrated and every downstream number is suspect.
 | Replay is very slow | Repo on `/mnt/…` under WSL | Move to the Linux filesystem |
 | Demo stutters during reveal | Samples not batched | Fix `api/ws.py` batching first, then `useSampleBuffer` |
 | Tests hang | A test doing real I/O or a live LLM call | Should be marked `@pytest.mark.llm` or `integration` |
+| `pytest` collection error: `No module named 'tests'` | Running a pytest that does not put the CWD on `sys.path` | Already fixed — `pythonpath = ["."]` in `pyproject.toml`. If you removed it, put it back |
+
+---
+
+## Known vulnerabilities we are deliberately NOT fixing
+
+`npm audit` reports **2 vulnerabilities (1 high, 1 moderate)** in the console's
+**dev** tree. Both are the same root cause:
+
+```
+esbuild <=0.24.2 — GHSA-67mh-4wv8-2f99
+  "esbuild enables any website to send any requests to the development server
+   and read the response"
+  └─ vite <=6.4.2 depends on a vulnerable esbuild
+```
+
+**Status: left in place, deliberately.** `npm audit fix` (non-breaking) resolves
+neither. The only remedy is `npm audit fix --force`, which installs **vite 8.2.1
+over our vite 5.4.21** — three major versions, taking the Tailwind v4 plugin and
+the whole build config with it. That is not a change to make on a hackathon
+deadline for the reason below.
+
+**Why the risk is acceptable here:**
+
+- It affects the **dev server only** (`npm run dev`). Built static output is not
+  affected.
+- The exposure is a malicious website reading dev-server responses **while you
+  have the dev server running**. The dev server binds localhost, the repo
+  contains no secrets (`.env` is gitignored), and the served content is a trace
+  visualiser.
+- Nothing is deployed. There is no public origin for a malicious page to attack
+  from during normal use.
+
+**Note:** `npm run build` does not currently pass — `console/src/` is still
+scaffolding from repo init (`lib/format.ts`, `lib/utils.ts`, `store.ts` and
+`App` are unimplemented stubs, so `tsc` reports TS6133/TS2786). That is the
+console phase not being started yet, not a regression, and it is tracked by the
+console tasks in `IMPLEMENTATION_ROADMAP.md`. Re-check the audit decision above
+once the console actually builds.
+
+**If you are evaluating this repo:** this is a judgement call, not an oversight.
+Upgrade with `npm audit fix --force` and re-run `npm run build` if you would
+rather have it patched — expect Tailwind v4 plugin churn.
 
 ---
 

@@ -16,6 +16,7 @@ htmlcov/
 node_modules/
 console/dist/
 .vite/
+console/tsconfig.tsbuildinfo
 
 # secrets
 .env

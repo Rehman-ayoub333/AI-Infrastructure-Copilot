@@ -98,7 +98,7 @@ def derive_labels(job_id: str, settings: Settings | None = None) -> list[Inciden
         # A derived label on a job the authors call clean is a DISAGREEMENT with
         # the only independent source we have. Keep it, mark it, and log it.
         agrees: bool | None
-        if expects_straggler is None:
+        if published is None or expects_straggler is None:
             agrees = None
         else:
             agrees = expects_straggler

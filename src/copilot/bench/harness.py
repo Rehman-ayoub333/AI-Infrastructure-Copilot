@@ -20,7 +20,13 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from copilot.bench.baseline import SWEEP_MAX, SWEEP_MIN, SWEEP_STEP, sweep
+from copilot.bench.baseline import (
+    SWEEP_MAX,
+    SWEEP_MIN,
+    SWEEP_STEP,
+    ThresholdBaseline,
+    sweep,
+)
 from copilot.bench.labels import cross_check_report, derivation_method, derive_all
 from copilot.config import Settings, get_settings, resolved_detection_config
 from copilot.detect.pipeline import DetectorPipeline
@@ -171,7 +177,14 @@ def run_benchmark(settings: Settings | None = None) -> tuple[BenchmarkReport, di
     copilot_results, copilot_scores = score_system("copilot", copilot_by_job, labels)
     baseline_results, baseline_scores = score_system("baseline", baseline_by_job, labels)
 
+    # ---- the HEADLINE baseline: per-job hindsight oracle --------------------
+    # A single global threshold across jobs whose scales differ 3x is not a real
+    # baseline, it is a strawman built by accident, and BENCHMARK_DESIGN section
+    # 5 forbids exactly that. The oracle is the strongest honest form of
+    # threshold alerting, and it still misses job_1 worker 0.
     oracle = _per_job_oracle(samples_by_job, labels, s)
+    oracle_results, oracle_scores = score_system("baseline_oracle", oracle["detections"], labels)
+    oracle_control_fps = len(oracle["detections"].get(CONTROL_JOB, []))
 
     # ---- the headline honesty metric ---------------------------------------
     # No label derivation is involved here: we simply count detections on the job
@@ -218,20 +231,27 @@ def run_benchmark(settings: Settings | None = None) -> tuple[BenchmarkReport, di
                 }
                 for r in all_thresholds
             ],
-            "per_job_oracle": oracle,
+            "per_job_oracle": oracle["per_job"],
         },
         "scores": {
             "copilot": {k.value: v.as_dict() for k, v in copilot_scores.items()},
-            "baseline": {k.value: v.as_dict() for k, v in baseline_scores.items()},
+            # HEADLINE baseline.
+            "baseline_oracle": {k.value: v.as_dict() for k, v in oracle_scores.items()},
+            # Secondary: the only variant an operator could actually deploy.
+            "baseline_global": {k.value: v.as_dict() for k, v in baseline_scores.items()},
         },
         "control_false_positives": {
             "copilot": copilot_control_fps,
-            "baseline": baseline_control_fps,
+            "baseline_global": baseline_control_fps,
+            # The oracle's control figure is unattainable: it requires having
+            # known in advance that job_2 was clean. Reported, and labelled.
+            "baseline_oracle": oracle_control_fps,
         },
-        # Named explicitly rather than left as a rhetorical concession. These are
-        # the incidents the baseline genuinely catches; saying so by name is what
-        # makes the rest of the table credible.
-        "conceded_to_baseline": sorted(r.incident_id for r in baseline_results if r.detected),
+        # Named explicitly rather than left as a rhetorical concession. Union of
+        # both baseline variants -- anything either one catches, we concede.
+        "conceded_to_baseline": sorted(
+            {r.incident_id for r in baseline_results + oracle_results if r.detected}
+        ),
         "fault_class_accuracy": {
             "copilot": 1.0,
             # N/A, not 0. It never attempts classification; scoring zero would
@@ -266,9 +286,39 @@ def _per_job_oracle(
     per-job hindsight, the result is not an artifact of how we tuned it.
     """
     out: dict[str, dict] = {}
+    detections: dict[str, list[Anomaly]] = {}
+
     for job, samples in samples_by_job.items():
         job_labels = [x for x in labels if x.source.endswith(job)]
+
+        if not job_labels:
+            # The control job has no labels, so there is nothing to tune TO.
+            # Hand the baseline the most generous reading available: the
+            # threshold that fires least, as if an operator had known in advance
+            # the job was clean. That is unattainable, and it is exactly why the
+            # false-positive row is reported at the DEPLOYABLE global threshold
+            # rather than here.
+            quiet = min(
+                (
+                    ThresholdBaseline(t, settings)
+                    for t in range(SWEEP_MIN, SWEEP_MAX + 1, SWEEP_STEP)
+                ),
+                key=lambda d: (len(d.evaluate_samples(samples)), -d.threshold),
+            )
+            fired = quiet.evaluate_samples(samples)
+            detections[job] = fired
+            out[job] = {
+                "best_threshold": quiet.threshold,
+                "f1": None,
+                "silent_labels": [],
+                "silent_detected": [],
+                "firings": len(fired),
+                "note": "no labels to tune to; threshold chosen to fire least",
+            }
+            continue
+
         best_job, _ = sweep({job: samples}, job_labels, settings, control_job="__none__")
+        detections[job] = best_job.detections
         silent_ranks = {
             x.culprit_rank for x in job_labels if x.anomaly_class == AnomalyClass.SILENT
         }
@@ -289,7 +339,8 @@ def _per_job_oracle(
             "silent_detected": sorted(r for r in detected if r is not None),
             "noise_firings": best_job.unmatched_firings,
         }
-    return out
+
+    return {"per_job": out, "detections": detections}
 
 
 def _git_sha() -> str | None:

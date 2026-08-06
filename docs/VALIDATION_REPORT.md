@@ -355,6 +355,56 @@ degradation we can see, and we still see it two thirds of the way before the job
 weakness to engineer around. job_3 w6/w7 are the honest "large, unambiguous" example if a
 second case is wanted; they are not a substitute.
 
+### ⚠ 6.4e Two data-quality problems in the derived corpus
+
+Both were found while building the Phase 2 benchmark. Neither is fixed by removing a label —
+**deleting labels that fail to flatter us is worse than keeping one that doesn't** — so both are
+recorded here and must be stated wherever corpus percentages are quoted.
+
+**1. job_4 worker 0 is a questionable label.**
+
+| | value |
+|---|---|
+| baseline divergence | **+65.62 %** |
+| mean divergence after baseline | **+57.57 %** |
+| delta over the whole post-baseline period | **−8.05 pp** |
+| what fired | a 3-window excursion at t=960 (Δ +15.47 pp at onset) |
+
+**Its average divergence IMPROVED across the run, and it is still labelled a degrading
+straggler.** The detector is not wrong on its own terms: a genuine 3-window excursion did occur,
+and the rule is "sustained change from own baseline", not "worse on average". But calling a
+worker that ended up *closer* to its cohort a straggler is a claim the label does not support,
+and the same pattern would read as a false positive if it appeared on the control job.
+
+It is kept in the corpus. If asked on stage, the honest answer is: *"one of our nineteen labels
+is a worker whose average improved — we count it against ourselves rather than quietly drop
+it."*
+
+**2. job_4 carries the corpus, and job_4 is not a normal job.**
+
+| job | labels | share |
+|---|---|---|
+| job_1 | 2 | 11 % |
+| job_2 (control) | **0** | — |
+| job_3 | 2 | 11 % |
+| **job_4** | **15** | **79 %** |
+
+**15 of 19 labels come from a single job**, and that job is unlike the other three: its workers
+sit **+29.9 % to +65.6 % above the cohort median at baseline** (job_1's spread at baseline is
+−7.7 % to +5.6 %), its cohort median sits near 130 against job_1's ~450, and all five detected
+workers *also* trip the LOUD rule.
+
+Consequences, all of which constrain how results may be presented:
+
+- **Any corpus-wide percentage is mostly a statement about job_4.** Report per class and per
+  job (`BENCHMARK_DESIGN.md` §10), never a single blended rate.
+- The 13 SILENT labels are really **1 from job_1, 2 from job_3, and 10 from job_4.**
+- job_4's scale is why a single global threshold reads as a strawman, and why the benchmark's
+  headline baseline is the per-job oracle instead.
+
+**Neither note changes a threshold or removes a label.** They change what we are allowed to
+claim.
+
 ### 6.5 V-03 — threshold sweep 400–900
 
 `isolating_thresholds: []` — **no** static threshold fires on worker 0 without also firing on

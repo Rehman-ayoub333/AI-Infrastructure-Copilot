@@ -81,6 +81,7 @@ ignore = [
 "src/copilot/bench/report.py" = ["T20"]
 "src/copilot/bench/harness.py" = ["T20"]   # prints the output path
 "src/copilot/replay/adapters/pai.py" = ["T20"]   # one-time conversion CLI
+"src/copilot/attribution/build.py" = ["T20"]   # one-time build CLI
 
 # ---------------------------------------------------------------- mypy
 

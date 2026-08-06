@@ -29,13 +29,22 @@ $(VENV):
 	$(PY) -m venv $(VENV)
 
 .PHONY: setup
-setup: $(VENV) ## Install all deps and create data dirs
+setup: $(VENV) ## Install all deps, create data dirs, build Substrate B attribution
 	$(BIN)/pip install -U pip
 	$(BIN)/pip install -e ".[dev]"
-	mkdir -p data/raw data/processed bench/results
+	mkdir -p data/raw data/processed data/parquet bench/results
 	cd console && npm install
 	@echo ""
-	@echo "Setup complete. Next: cp .env.example .env && make data-synthetic && make check"
+	@echo "Building Substrate B attribution (one time, a few minutes)."
+	@echo "Skipped automatically if the cluster trace is not present -- attribution"
+	@echo "is optional and everything else runs without it."
+	$(BIN)/python -m copilot.attribution.build
+	@echo ""
+	@echo "Setup complete. Next: cp .env.example .env && make check"
+
+.PHONY: attribution
+attribution: ## Build Substrate B attribution (one time, ~3 min). Included in `make setup`.
+	$(BIN)/python -m copilot.attribution.build
 
 .PHONY: validate
 validate: ## PHASE 0 -- V-01..V-05. Run BEFORE writing any detector code.

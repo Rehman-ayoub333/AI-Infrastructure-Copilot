@@ -18,7 +18,9 @@ The phrasing that survives a judge is "consistent with", never "because".
 from __future__ import annotations
 
 import time
+from pathlib import Path
 
+import duckdb
 import structlog
 
 from copilot.config import Settings, get_settings
@@ -30,6 +32,51 @@ log = structlog.get_logger(__name__)
 #: Bound on peers returned. A machine hosts many instances over its lifetime and
 #: the agent's tool budget is ~800 tokens per result (T-22).
 MAX_PEERS = 12
+
+
+def attribution_ready(settings: Settings | None = None) -> bool:
+    """True when Substrate B is usable: Parquet converted AND table materialised.
+
+    Everything downstream must ASK before assuming. The Parquet conversion and
+    the ~95 s attribution build both land in gitignored `data/`, so a clean clone
+    has neither, and the demo has to run on a machine that has never built them
+    (SYSTEM_DESIGN section 9: every failure degrades to a still-demoable state).
+    """
+    from copilot.replay.adapters.pai import parquet_ready
+
+    s = settings or get_settings()
+    if not parquet_ready(s):
+        return False
+    if not Path(s.db_path).exists():
+        return False
+    try:
+        store = Store(s.db_path)
+    except duckdb.Error:
+        return False
+    try:
+        row = store.raw("SELECT count(*) FROM duckdb_tables() WHERE table_name = 'attribution'")
+        return bool(row and row[0][0])
+    except duckdb.Error:
+        return False
+    finally:
+        store.close()
+
+
+def build_attribution(settings: Settings | None = None) -> dict[str, int]:
+    """Materialise the attribution table into the persisted DuckDB file.
+
+    Costs ~95 s and is done ONCE, ever. Called by `make setup`.
+    """
+    from copilot.replay.adapters.pai import parquet_dir
+
+    s = settings or get_settings()
+    s.db_path.parent.mkdir(parents=True, exist_ok=True)
+    store = Store(s.db_path)
+    try:
+        store.register_parquet(parquet_dir(s))
+        return store.join_integrity()
+    finally:
+        store.close()
 
 
 class AttributionBuilder:

@@ -84,13 +84,13 @@ Two things T-01 does not yet cover, both flagged rather than quietly dropped:
 **Objective** The credibility artifact. **Deliverable** `make bench` → comparison table.
 **Effort** 10–13 h. **Priority** P0. **Do this before the agent** — it is worth more.
 
-| ID | Task | Diff | Time | Deps | Success criteria |
-|---|---|---|---|---|---|
-| T-12 | `bench/labels.py` derivation + README cross-check | ▪▪▪ | 3 h | T-09 | every label `derived=True` + method; disagreements logged not dropped |
-| T-13 | `bench/baseline.py` with 400–900 sweep | ▪▪ | 2.5 h | T-12 | reports **best-case** F1; detects LOUD; fails to isolate w0 |
-| T-14 | `bench/harness.py` | ▪▪▪ | 3 h | T-13 | scores split by class; job_2 FP count for both; **< 3 min** |
-| T-15 | `bench/report.py` | ▪▪ | 2 h | T-14 | screenshot-ready table; embeds config + git SHA + dataset checksums |
-| T-16 | Tests | ▪▪ | 2 h | T-15 | TTD from onset; deadline symmetric |
+| ✓ | ID | Task | Diff | Time | Deps | Success criteria |
+|---|---|---|---|---|---|---|
+| ✅ | T-12 | `bench/labels.py` derivation + README cross-check | ▪▪▪ | 3 h | T-09 | every label `derived=True` + method built from config; disagreements logged. **19 labels (13 SILENT / 6 LOUD), 0 on job_2, README agrees 4/4 jobs** |
+| | T-13 | `bench/baseline.py` with 400–900 sweep | ▪▪ | 2.5 h | T-12 | reports **best-case** F1; detects LOUD; fails to isolate w0 |
+| | T-14 | `bench/harness.py` | ▪▪▪ | 3 h | T-13 | scores split by class; job_2 FP count for both; **< 3 min** |
+| | T-15 | `bench/report.py` | ▪▪ | 2 h | T-14 | screenshot-ready table; embeds config + git SHA + dataset checksums |
+| | T-16 | Tests | ▪▪ | 2 h | T-15 | TTD from onset; deadline symmetric |
 
 ---
 

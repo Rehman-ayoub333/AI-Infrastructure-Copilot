@@ -62,15 +62,26 @@ scale and attribution accuracy, not time-to-detect** (no time series). Viability
 No hand-annotated labels exist. We derive them and say so.
 
 ```
-1. Per worker, compute divergence from cohort median per 120 s window.
-2. baseline_i = median divergence over the first 10 windows.
+1. Per worker, compute divergence from cohort median per NON-OVERLAPPING
+   120 s window.
+2. baseline_i = median divergence over the first 5 windows.   ← 5, not 10 (D-24)
 3. SILENT  : (divergence − baseline_i) > 5 pp AND divergence > 8 %
              for ≥ 3 consecutive windows.
              onset = first window of the run.
-4. LOUD    : any sample > 1.5 × cohort median. onset = that sample.
+4. LOUD    : any sample > 1.5 × cohort median. onset = FIRST such sample.
 5. Cross-check every derived label against the dataset README's prose.
 6. Disagreements are RECORDED, not discarded silently.
 ```
+
+**Do not hardcode those numbers anywhere.** `bench/labels.py::derivation_method()` builds the
+string from `Settings`, because a hardcoded copy is precisely how the Phase 0 gate came to claim
+a 10-window baseline while the detector used 5. A label that misstates how it was produced is
+worse than no label — it still looks reproducible.
+
+**Measured corpus (T-12):** 19 labels — 13 SILENT, 6 LOUD — across jobs 1, 3 and 4, and
+**zero on job_2**. The README cross-check agrees on **4 of 4 jobs**, with no disagreements to
+record. Note job_4 alone contributes 15 of the 19, so percentages over the whole corpus are
+dominated by one job; report per-class and per-job, per §10.
 
 Every `IncidentLabel` carries `derived=True`, `derivation_method`, and
 `agrees_with_published`.

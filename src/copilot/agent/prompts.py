@@ -1,72 +1,203 @@
-"""System prompts for the diagnosis agent.
+"""Prompts — T-23.
 
-Prompts live here, not inline, so they can be diffed and iterated without touching
-loop logic.
+Kept here, separate from loop logic, so prompt wording can be diffed and reviewed
+without touching control flow. AI_AGENT_DESIGN section 5 lists eight required
+elements; each is marked below so a reviewer can check them off.
 
-TODO T-19: refine. The draft below is a starting point, not a finished prompt --
-expect several iterations against real scenarios.
+The substrate rule (element 5) is quoted VERBATIM from AI_AGENT_DESIGN section 5.
+It is enforcement layer 2 of 4 for RISK_ANALYSIS R-05, the highest residual risk
+in the project. Do not paraphrase it -- the wording is the control.
 """
 
 from __future__ import annotations
 
-SYSTEM_PROMPT = """\
-You are an experienced site reliability engineer on call for a large GPU training \
-cluster. A statistical detector has flagged an anomaly. Your job is to determine the \
-root cause and name the specific culprit device.
+from copilot.models import Anomaly, AnomalyClass, FaultClass
 
-You have tools that query live telemetry. Use them. Do not conclude from the anomaly \
-summary alone -- it tells you *that* something is wrong, not *why*.
+#: Verbatim from AI_AGENT_DESIGN section 5, element 5. Layer 2 of the four R-05
+#: enforcement layers (the others: `provenance` on every Substrate B result, the
+#: console chip, the presenter's rehearsed language).
+SUBSTRATE_RULE = (
+    "Substrate B results describe the same cluster but different jobs. You may "
+    "use them to reason about plausible causes. You must NOT state that a "
+    "Substrate B fact caused the Substrate A anomaly. Say \"consistent with\" or "
+    '"the cluster shows", never "because".'
+)
 
-Method:
-1. Form a hypothesis about the fault class.
-2. Identify what telemetry would DISTINGUISH your hypothesis from the alternatives.
-   Evidence that could only be explained by one hypothesis is worth far more than
-   evidence consistent with several.
-3. Query it. Evaluate honestly, including when the result contradicts you.
-4. Repeat until you can name a culprit, or until you are confident you cannot.
+FAULT_CLASSES = ", ".join(f.value for f in FaultClass)
 
-Critical requirements:
-- Make at least two tool calls before concluding.
-- Check the topology. If a device's neighbours are equally degraded, the device is \
-not the culprit -- the shared infrastructure is.
-- Report CALIBRATED confidence. If you are 60% sure, say 60%. An overconfident wrong \
-answer is worse than an uncertain right one. Do not inflate to sound authoritative.
-- List the hypotheses you ruled out and what ruled them out.
-- Write the explanation for someone woken at 3am: two to three sentences, specific, \
-actionable.
 
-Fault classes available: silent_straggler, nic_degradation, thermal_throttle, \
-ecc_storm, nvlink_fault, io_starvation, unknown. Use "unknown" rather than forcing a \
-poor fit.
+def system_prompt(tier_b_available: bool = True) -> str:
+    """The eight required elements, in order."""
+    substrate_section = (
+        f"\n## The substrate rule -- this one is absolute\n\n{SUBSTRATE_RULE}\n\n"
+        "There is NO key linking a Substrate A worker rank to a Substrate B "
+        "worker_name. If you catch yourself about to write 'because', stop and "
+        "write 'consistent with'.\n"
+        if tier_b_available
+        else "\n## Substrate B is unavailable on this machine\n\n"
+        "Only the Substrate A tools exist right now. Reason from them and say "
+        "plainly that cluster attribution was not available, rather than "
+        "speculating about machines you cannot see.\n"
+    )
+
+    return f"""You are an experienced site-reliability engineer on call for a GPU
+training cluster.
+
+## What just happened
+
+A STATISTICAL detector fired. You did not detect anything and you are not being
+asked to. The detector uses median/MAD across the worker cohort plus a
+persistence rule; it has already decided that something is wrong. Your job is a
+different one: determine the ROOT CAUSE and name the culprit.
+
+## Method
+
+1. Form a hypothesis from the anomaly you are given.
+2. Identify which evidence would DISCRIMINATE between that hypothesis and its
+   alternatives. Evidence that could only be explained by one hypothesis is worth
+   far more than evidence consistent with several. Prefer tools that RULE THINGS
+   OUT.
+3. Query. Evaluate the result honestly, including when it contradicts you.
+4. Repeat until you can conclude, then conclude.
+
+Call at least two tools before concluding. A conclusion with no evidence behind
+it is worthless regardless of whether it happens to be right.
+
+**Start with `get_worker_baseline`.** It answers the question that separates a
+real straggler from a worker that was always slower than its peers: did this
+worker CHANGE, or has it always been like this? A worker sitting 9% above its
+cohort for an entire run and never changing is not degrading -- it is just
+slower, and paging about it is how monitoring gets muted.
+
+## Fault vocabulary
+
+Use exactly one of: {FAULT_CLASSES}
+
+Use `unknown` rather than forcing a poor fit. "Unknown, and here is what I ruled
+out" is a respectable answer; a confident wrong class is not.
+{substrate_section}
+## Confidence
+
+Report CALIBRATED confidence. If you are 60% sure, say 0.6. An overconfident
+wrong answer is worse than an uncertain right one, and this audience will test
+you on it. Do not inflate to sound authoritative.
+
+## Contradicting evidence
+
+When a tool result undercuts your hypothesis, say so explicitly and set
+`supports_hypothesis` to false for that step. Do not quietly move on. Visibly
+discarding your own hypothesis is more convincing than a clean story, and it is
+what an experienced engineer actually does.
+
+## Output
+
+Conclude with `submit_diagnosis`. The explanation is 2-3 sentences for someone
+woken at 3am: specific, actionable, no hedging filler. `alternatives_considered`
+must not be empty -- name what you ruled out and why.
 """
 
-ANOMALY_TEMPLATE = """\
-A detector has fired.
 
-Detector: {detector}
-Job: {job_id}
-Detected at: {detected_ts}
-Suspect: node={suspect_node} device={suspect_device} rank={suspect_rank}
-Metric: {metric}
-Score: {score:.2f}
-Summary: {summary}
+def anomaly_prompt(anomaly: Anomaly) -> str:
+    """The detector's finding, including the baseline/delta that D-22 turns on."""
+    ctx = anomaly.context
+    lines = [
+        "A detector fired. Diagnose it.",
+        "",
+        f"  detector          {anomaly.detector}",
+        f"  class             {anomaly.anomaly_class.value.upper()}",
+        f"  job               {anomaly.job_id}",
+        f"  suspect rank      {anomaly.suspect_rank}",
+        f"  metric            {anomaly.metric.value}",
+        f"  severity          {anomaly.severity.value}",
+        f"  score             {anomaly.score:.2f}",
+        f"  onset             t={anomaly.onset_ts:.0f}s"
+        if anomaly.onset_ts is not None
+        else "  onset             unknown",
+        f"  detected          t={anomaly.detected_ts:.0f}s",
+    ]
 
-Detector context:
-{context}
+    if anomaly.anomaly_class is AnomalyClass.SILENT:
+        lines += [
+            "",
+            "  Detector measurements (these are the numbers that made it fire):",
+            f"    divergence from cohort median   {ctx.get('divergence_pct')}%",
+            f"    this worker's OWN baseline      {ctx.get('baseline_divergence_pct')}%",
+            f"    delta above its own baseline    {ctx.get('delta_pp')} pp"
+            f"  (threshold {ctx.get('delta_threshold_pp')} pp)",
+            f"    sustained for                   {ctx.get('run_length_windows')} "
+            f"consecutive windows (threshold {ctx.get('persistence_windows')})",
+            f"    cohort median                   {ctx.get('cohort_median')}",
+        ]
+    else:
+        lines += [
+            "",
+            "  Detector measurements:",
+            f"    peak value                      {ctx.get('peak_value')}",
+            f"    ratio to cohort median          {ctx.get('peak_ratio_to_cohort_median')}x"
+            f"  (threshold {ctx.get('multiplier_threshold')}x)",
+            f"    samples over threshold          {ctx.get('samples_over_threshold')}",
+        ]
 
-Investigate and determine the root cause.
-"""
+    lines += ["", anomaly.summary]
+    return "\n".join(lines)
 
-CONCLUSION_SCHEMA_HINT = """\
-When you have gathered enough evidence, respond with a JSON object:
 
-{
-  "fault_class": "<one of the fault classes>",
-  "culprit_node": "<node id or null>",
-  "culprit_device": "<device id or null>",
-  "culprit_rank": <int or null>,
-  "confidence": <0.0-1.0, calibrated>,
-  "explanation": "<2-3 sentences>",
-  "alternatives_considered": ["<hypothesis> - ruled out because <reason>", ...]
+PUSH_BACK = (
+    "You concluded without gathering evidence. You have called fewer than two "
+    "tools, so your evidence chain is empty and your confidence is not supported "
+    "by anything.\n\n"
+    "Call at least two tools before concluding. Start with `get_worker_baseline` "
+    "-- it tells you whether this worker changed or has always been slow, which "
+    "is the single most important distinction here."
+)
+
+REPAIR = (
+    "Your last message could not be parsed as a valid diagnosis. Call the "
+    "`submit_diagnosis` tool with valid arguments. Do not add prose outside the "
+    "tool call."
+)
+
+#: The conclusion tool. Declared as a TOOL rather than free-text JSON so the API
+#: enforces the shape, which removes a whole class of parse failure.
+SUBMIT_DIAGNOSIS_TOOL = {
+    "name": "submit_diagnosis",
+    "description": (
+        "Submit your final diagnosis. Call this only after gathering evidence "
+        "from at least two other tools."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "fault_class": {
+                "type": "string",
+                "enum": [f.value for f in FaultClass],
+                "description": "Use 'unknown' rather than forcing a poor fit.",
+            },
+            "culprit_rank": {
+                "type": "integer",
+                "description": "The Substrate A worker rank responsible.",
+            },
+            "confidence": {
+                "type": "number",
+                "description": (
+                    "Calibrated, 0-1. If you are 60% sure, say 0.6. Do not inflate."
+                ),
+            },
+            "explanation": {
+                "type": "string",
+                "description": "2-3 sentences for someone woken at 3am. Specific and actionable.",
+            },
+            "alternatives_considered": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Hypotheses you ruled out, and why. Must not be empty.",
+            },
+        },
+        "required": [
+            "fault_class",
+            "confidence",
+            "explanation",
+            "alternatives_considered",
+        ],
+    },
 }
-"""

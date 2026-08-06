@@ -1,53 +1,334 @@
-"""The diagnosis agent -- a bounded LLM tool-use loop.
+"""The diagnosis loop — T-24.
 
-This is where the LLM earns its place: correlating heterogeneous signals into a causal
-story is genuinely what language models are good at, and genuinely what statistics is
-bad at. Detection is not.
+    diagnose(anomaly, store) -> Diagnosis
 
-It is a real agent loop. Given an Anomaly, the model must gather evidence before
-concluding: hypothesis -> tool call -> evaluate -> refine or conclude. Bounded by
-`agent_max_tool_calls`.
+THIS FUNCTION NEVER RAISES. Every exception, every malformed response that
+survives one repair turn, every missing API key becomes a deterministic fallback
+diagnosis with `used_fallback=True`. A traceback on stage is worse than any
+answer, and the fallback is visibly marked rather than silently substituted.
 
-Every tool call and result is recorded into Diagnosis.evidence. That chain is rendered
-live in the console and is the single clearest proof to a judge that this is not a
-wrapper. Treat it as a demo asset.
-
-TODO T-20: implement.
+The agent NEVER detects (S2). It is only ever called with an `Anomaly` that a
+statistical detector already produced, and there is no path from user text into
+this module at all (S9) -- there is no "ask the agent" box in the product,
+deliberately.
 """
 
 from __future__ import annotations
 
-from copilot.models import Anomaly, Diagnosis
+import json
+import time
+from typing import Any
+
+import structlog
+
+from copilot.agent.fallback import diagnose_fallback
+from copilot.agent.prompts import (
+    PUSH_BACK,
+    REPAIR,
+    SUBMIT_DIAGNOSIS_TOOL,
+    anomaly_prompt,
+    system_prompt,
+)
+from copilot.agent.tools import ToolRegistry
+from copilot.config import Settings, get_settings
+from copilot.models import Anomaly, AttributionContext, Diagnosis, Evidence, FaultClass
 from copilot.store import Store
 
+log = structlog.get_logger(__name__)
 
-class DiagnosisAgent:
-    def __init__(self, store: Store) -> None:
-        self.store = store
+#: AI_AGENT_DESIGN section 4. A conclusion with an empty evidence chain has no
+#: credibility and no demo value, so we push back exactly ONCE and then accept
+#: whatever comes next. A retry storm on stage is worse than a thin answer.
+MIN_TOOL_CALLS = 2
+MAX_PUSH_BACKS = 1
+MAX_REPAIRS = 1
 
-    def diagnose(self, anomaly: Anomaly) -> Diagnosis:
-        """Anomaly in, Diagnosis out.
+#: Forced conclusions are capped here. If the model burned its whole budget
+#: without concluding, it was not confident -- and this is min() only (S4).
+FORCED_CONCLUSION_CONFIDENCE = 0.5
 
-        Loop:
-          1. Build the system prompt (agent/prompts.py) + the anomaly as user turn.
-          2. Call the model with TOOL_SCHEMAS.
-          3. While the response contains tool_use blocks and calls < max:
-               - execute via ToolExecutor
-               - append an Evidence entry (tool, args, what it found, whether it
-                 supported or contradicted the working hypothesis)
-               - feed the result back
-          4. Parse the final structured conclusion into a Diagnosis.
 
-        Requirements:
-          - MUST make at least 2 tool calls before concluding. If the model tries to
-            conclude immediately, push back once with a follow-up turn. A diagnosis
-            with an empty evidence chain has no demo value.
-          - Confidence must be calibrated. Instruct explicitly, and never post-process
-            it upward.
-          - Populate `alternatives_considered` -- ruled-out hypotheses are more
-            persuasive to a judge than the conclusion itself.
-          - On ANY exception, or when settings.use_llm is False, fall through to
-            fallback.diagnose() and set used_fallback=True. The demo must never
-            hard-fail on a network hiccup.
-        """
-        raise NotImplementedError("T-20")
+def diagnose(
+    anomaly: Anomaly,
+    store: Store,
+    settings: Settings | None = None,
+    attribution: AttributionContext | None = None,
+    client: Any = None,
+    baselines: dict[int, float | None] | None = None,
+) -> Diagnosis:
+    """Diagnose one anomaly. Never raises."""
+    s = settings or get_settings()
+    started = time.perf_counter()
+
+    if not s.use_llm and client is None:
+        return diagnose_fallback(
+            anomaly,
+            attribution,
+            s,
+            reason="agent disabled" if not s.agent_enabled else "no API key",
+        )
+
+    try:
+        return _run_loop(anomaly, store, s, attribution, client, baselines, started)
+    except Exception as e:
+        log.warning(
+            "agent.failed_to_fallback",
+            anomaly_id=anomaly.anomaly_id,
+            error=f"{type(e).__name__}: {e}",
+        )
+        return diagnose_fallback(anomaly, attribution, s, reason=f"{type(e).__name__}: {e}")
+
+
+def _client(settings: Settings) -> Any:
+    from anthropic import Anthropic
+
+    return Anthropic(api_key=settings.anthropic_api_key)
+
+
+def _run_loop(
+    anomaly: Anomaly,
+    store: Store,
+    settings: Settings,
+    attribution: AttributionContext | None,
+    client: Any,
+    baselines: dict[int, float | None] | None,
+    started: float,
+) -> Diagnosis:
+    client = client or _client(settings)
+    registry = ToolRegistry(store, anomaly.job_id, baselines or {}, settings)
+
+    tools = [*registry.schemas(), SUBMIT_DIAGNOSIS_TOOL]
+    messages: list[dict[str, Any]] = [{"role": "user", "content": anomaly_prompt(anomaly)}]
+    system = system_prompt(tier_b_available=registry.tier_b_available)
+
+    evidence: list[Evidence] = []
+    tool_calls = 0
+    push_backs = 0
+    repairs = 0
+
+    while True:
+        response = client.messages.create(
+            model=settings.agent_model,
+            max_tokens=2048,
+            # TEMPERATURE 0. The benchmark has to be reproducible; a sampled
+            # model makes time-to-detect non-reproducible, which destroys the
+            # credibility artifact (AI_AGENT_DESIGN section 1).
+            temperature=0,
+            system=system,
+            tools=tools,
+            messages=messages,
+        )
+
+        blocks = list(response.content)
+        calls = [b for b in blocks if getattr(b, "type", None) == "tool_use"]
+
+        if not calls:
+            # No tool call at all. One repair turn, then fall back.
+            if repairs < MAX_REPAIRS:
+                repairs += 1
+                messages.append({"role": "assistant", "content": blocks})
+                messages.append({"role": "user", "content": REPAIR})
+                continue
+            return diagnose_fallback(
+                anomaly, attribution, settings, reason="model never called submit_diagnosis"
+            )
+
+        submit = next((c for c in calls if c.name == "submit_diagnosis"), None)
+
+        if submit is not None:
+            if tool_calls < MIN_TOOL_CALLS and push_backs < MAX_PUSH_BACKS:
+                # Exactly one push-back, then we accept whatever comes back.
+                push_backs += 1
+                log.info("agent.push_back", anomaly_id=anomaly.anomaly_id, tool_calls=tool_calls)
+                messages.append({"role": "assistant", "content": blocks})
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "tool_result",
+                                "tool_use_id": submit.id,
+                                "content": PUSH_BACK,
+                                "is_error": True,
+                            }
+                        ],
+                    }
+                )
+                continue
+
+            diagnosis = _build_diagnosis(
+                anomaly, submit.input, evidence, attribution, settings, forced=False
+            )
+            if diagnosis is not None:
+                log.info(
+                    "agent.diagnosed",
+                    anomaly_id=anomaly.anomaly_id,
+                    fault_class=diagnosis.fault_class.value,
+                    confidence=diagnosis.confidence,
+                    tool_calls=tool_calls,
+                    evidence=len(diagnosis.evidence),
+                    elapsed_s=round(time.perf_counter() - started, 2),
+                )
+                return diagnosis
+
+            if repairs < MAX_REPAIRS:
+                repairs += 1
+                messages.append({"role": "assistant", "content": blocks})
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "tool_result",
+                                "tool_use_id": submit.id,
+                                "content": REPAIR,
+                                "is_error": True,
+                            }
+                        ],
+                    }
+                )
+                continue
+            return diagnose_fallback(
+                anomaly, attribution, settings, reason="diagnosis failed validation twice"
+            )
+
+        # ---- ordinary tool calls -------------------------------------------
+        messages.append({"role": "assistant", "content": blocks})
+        results = []
+        for call in calls:
+            result = registry.execute(call.name, dict(call.input))
+            tool_calls += 1
+            evidence.append(_evidence_from(len(evidence) + 1, call.name, dict(call.input), result))
+            results.append(
+                {
+                    "type": "tool_result",
+                    "tool_use_id": call.id,
+                    "content": json.dumps(result, default=str),
+                    "is_error": not result.get("ok", False),
+                }
+            )
+        messages.append({"role": "user", "content": results})
+
+        if tool_calls >= settings.agent_max_tool_calls:
+            # Budget exhausted. Force a conclusion from what we have rather than
+            # looping forever, and cap the confidence for it.
+            log.info(
+                "agent.budget_exhausted", anomaly_id=anomaly.anomaly_id, tool_calls=tool_calls
+            )
+            return _forced_conclusion(anomaly, evidence, attribution, settings)
+
+
+def _evidence_from(
+    step: int, tool: str, query: dict[str, Any], result: dict[str, Any]
+) -> Evidence:
+    """One entry in the chain. This is a DEMO ASSET, so findings stay short."""
+    if not result.get("ok", False):
+        return Evidence(
+            step=step,
+            tool=tool,
+            query=query,
+            finding=f"Query failed: {result.get('error', 'unknown error')}",
+            supports_hypothesis=False,
+        )
+
+    data = result.get("data", {})
+    finding = _summarise(tool, data)
+    if result.get("substrate") == "B":
+        finding += " (cluster context -- consistent with, not linked to, this anomaly)"
+    return Evidence(step=step, tool=tool, query=query, finding=finding, supports_hypothesis=True)
+
+
+def _summarise(tool: str, data: dict[str, Any]) -> str:
+    """One short sentence. Long findings are unreadable at 10 metres."""
+    if tool == "get_worker_baseline":
+        return (
+            f"Rank {data.get('rank')}: baseline {data.get('baseline_divergence_pct')}%, "
+            f"now {data.get('current_divergence_pct')}%, delta {data.get('delta_pp')}pp "
+            f"-- {data.get('interpretation', 'no baseline established')}."
+        )
+    if tool == "compare_workers":
+        workers = data.get("workers", [])
+        worst = max(workers, key=lambda w: w["divergence_pct"], default=None)
+        return (
+            f"Cohort median {data.get('cohort_median')}; most divergent is rank "
+            f"{worst['rank']} at {worst['divergence_pct']}%."
+            if worst
+            else "No workers returned."
+        )
+    if tool == "get_worker_timeline":
+        return (
+            f"Rank {data.get('rank')}: {data.get('n_samples')} samples "
+            f"({data.get('downsampled_to')} shown) of worker vs cohort median."
+        )
+    if "scope" in data:
+        bits = [f"{k}={v}" for k, v in list(data.items())[1:4]]
+        return f"Cluster-wide: {', '.join(bits)}."
+    return "; ".join(f"{k}={v}" for k, v in list(data.items())[:3]) or "No data."
+
+
+def _build_diagnosis(
+    anomaly: Anomaly,
+    payload: dict[str, Any],
+    evidence: list[Evidence],
+    attribution: AttributionContext | None,
+    settings: Settings,
+    forced: bool,
+) -> Diagnosis | None:
+    """Validate the model's conclusion. Returns None when it does not survive."""
+    try:
+        fault = FaultClass(str(payload.get("fault_class", "unknown")))
+    except ValueError:
+        return None
+
+    try:
+        confidence = float(payload.get("confidence", 0.0))
+    except (TypeError, ValueError):
+        return None
+    if not 0.0 <= confidence <= 1.0:
+        return None
+
+    explanation = str(payload.get("explanation", "")).strip()
+    if not explanation:
+        return None
+
+    alternatives = [str(a) for a in payload.get("alternatives_considered", []) if str(a).strip()]
+
+    # CONFIDENCE IS NEVER POST-PROCESSED UPWARD (S4). Only min(), never max().
+    if forced:
+        confidence = min(confidence, FORCED_CONCLUSION_CONFIDENCE)
+    if not evidence:
+        confidence = min(confidence, 0.4)
+
+    rank = payload.get("culprit_rank")
+    return Diagnosis(
+        diagnosis_id=f"diag-{anomaly.anomaly_id}",
+        anomaly_id=anomaly.anomaly_id,
+        created_ts=anomaly.detected_ts,
+        fault_class=fault,
+        culprit_rank=anomaly.suspect_rank if rank is None else int(rank),
+        culprit_node=None if attribution is None else attribution.machine,
+        culprit_device=None if attribution is None else attribution.gpu_name,
+        confidence=confidence,
+        explanation=explanation,
+        evidence=evidence,
+        alternatives_considered=alternatives,
+        used_fallback=False,
+    )
+
+
+def _forced_conclusion(
+    anomaly: Anomaly,
+    evidence: list[Evidence],
+    attribution: AttributionContext | None,
+    settings: Settings,
+) -> Diagnosis:
+    """Budget exhausted without a conclusion. Keep the evidence we paid for."""
+    diagnosis = diagnose_fallback(
+        anomaly, attribution, settings, reason="tool-call budget exhausted"
+    )
+    return diagnosis.model_copy(
+        update={
+            "evidence": evidence or diagnosis.evidence,
+            "confidence": min(diagnosis.confidence, FORCED_CONCLUSION_CONFIDENCE),
+        }
+    )

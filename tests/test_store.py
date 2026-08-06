@@ -43,8 +43,26 @@ def test_insert_empty_is_a_noop(store: Store) -> None:
 
 def test_bulk_insert_is_fast_enough(store: Store) -> None:
     """Insert 100k samples under a second. Row-at-a-time inserts will not keep up
-    with 60x replay, and you would discover that during the demo rather than now."""
-    samples = [sample(float(i), i % 10, 450.0 + (i % 17)) for i in range(100_000)]
+    with 60x replay, and you would discover that during the demo rather than now.
+
+    The fixture is built with `model_construct`, which skips pydantic validation.
+    That is not a shortcut around the assertion -- validating 100k models cost
+    ~2s, more than double the insert being measured, and charged it to a test
+    named after the store. `insert_samples` reads attributes and cannot tell how
+    the objects were made. Validation itself is covered by test_models.py.
+    """
+    samples = [
+        TelemetrySample.model_construct(
+            ts=float(i),
+            node_id="job_1:rank-0",
+            device_id=None,
+            rank=i % 10,
+            job_id="job_1",
+            metric=Metric.ITERATION_TIME_NORM,
+            value=450.0 + (i % 17),
+        )
+        for i in range(100_000)
+    ]
 
     start = time.perf_counter()
     written = store.insert_samples(samples)

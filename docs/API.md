@@ -192,19 +192,34 @@ Emitted roughly once per second while an anomaly is active.
 
 ```json
 {
-  "anomaly_id": "straggler-job-001-1757000510-rank47",
-  "gpu_count": 64,
-  "usd_per_gpu_hour": 2.5,
-  "degradation_factor": 0.041,
-  "burn_rate_usd_per_min": 312.4,
-  "elapsed_waste_usd": 468.6,
-  "projected_waste_usd": 9372.0,
+  "anomaly_id": "persistence-job_1-600-rank0",
+  "gpu_count": 10,
+  "degradation_factor": 0.1225,
+  "burn_rate_gpu_hours_per_min": 0.0204,
+  "elapsed_waste_gpu_hours": 0.204,
+  "projected_waste_gpu_hours": 0.408,
+  "usd_per_gpu_hour": null,
+  "price_source": null,
+  "burn_rate_usd_per_min": null,
+  "elapsed_waste_usd": null,
+  "projected_waste_usd": null,
   "estimated": true
 }
 ```
 
+**THE UNIT IS GPU-HOURS.** The `*_gpu_hours` fields are the headline and are always present —
+they are measured from the trace. The dollar fields are an optional overlay and are `null`
+unless an operator configured a price **together with its source**; `config.py` refuses one
+without the other. No GPU-hour price is cited anywhere in this project (`DATA_ANALYSIS.md`
+B-07), and the previous `2.50` default had no provenance while silently multiplying every
+figure on screen.
+
+Render the dollar row **only** when `burn_rate_usd_per_min !== null`, and show `price_source`
+beside it. **Never substitute a default price console-side.**
+
 `estimated: true` **must** render an `ESTIMATED` chip. Non-negotiable — see `FEATURES.md`
-FT-11.
+FT-11. Any run carrying dollars is `estimated: true` by construction: a price is an input we
+did not measure.
 
 ### `runbook`
 
@@ -225,7 +240,8 @@ FT-11.
     }
   ],
   "estimated_recovery_min": 12.0,
-  "estimated_savings_usd": 9372.0
+  "estimated_savings_gpu_hours": 0.408,
+  "estimated_savings_usd": null
 }
 ```
 

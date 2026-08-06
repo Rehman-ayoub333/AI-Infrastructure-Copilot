@@ -267,16 +267,28 @@ confidence upward · asserting a cross-substrate link · raising to caller.
 **Inputs** `Anomaly`, cohort size, duration, `AttributionContext`.
 **Outputs** `CostImpact`. **Dependencies** M-01, M-02.
 
+**⚠️ THE UNIT IS GPU-HOURS, NOT DOLLARS — CHANGED AT T-27.** This spec said dollars, and the
+price it depended on was never sourced: `DATA_ANALYSIS.md` B-07 read "still a placeholder;
+cite one" from the first pass to this one, while `config.py` shipped `2.50` as a default.
+Rule 0 admits no exception for the number the demo most wants to be big. Wasted GPU-hours are
+fully derived from the trace; dollars require a price the trace does not contain.
+
 **Internal workflow**
-- `degradation_factor` = measured divergence, clamped [0,1].
-- `burn_rate = cohort_size × usd_per_gpu_hour / 60 × degradation` — **the whole job is
+- `degradation_factor` = measured divergence, clamped [0,1]. SILENT carries a *percentage*
+  (`divergence_pct`); LOUD carries a *ratio* (`peak_ratio_to_cohort_median`, so `ratio − 1`).
+  Reading one as the other is a silent order-of-magnitude error.
+- `burn_rate_gpu_hours_per_min = cohort_size × degradation / 60` — **the whole job is
   impaired**, not one worker (synchronous training).
+- Dollars are an **optional overlay**: `None` unless `usd_per_gpu_hour` is configured *with*
+  `usd_per_gpu_hour_source`. `Settings` rejects a price without a source, and any figure
+  derived from one sets `estimated=True`.
 - **Substrate B is the source for absolute figures.** Substrate A values are normalised 0–1000
-  and cannot yield GPU-hours.
+  and cannot yield wall-clock GPU-hours on their own.
 - Reclaimable capacity = `plan_gpu` reserved − `gpu_wrk_util` used.
 
-**Failure cases** Hardcoded numbers · >100 % degradation on screen · not flagging `estimated`
-for anything derived from an assumed price or checkpoint interval.
+**Failure cases** Hardcoded numbers · a price with no source · >100 % degradation on screen ·
+a negative meter · not flagging `estimated` for anything derived from an assumed price or
+checkpoint interval.
 
 **Future** Carbon estimate; per-`gpu_type` pricing.
 
@@ -289,9 +301,22 @@ for anything derived from an assumed price or checkpoint interval.
 **Inputs** `Diagnosis`, `CostImpact`, `AttributionContext`. **Outputs** `Runbook`.
 
 **Internal workflow** Template per fault class, populated with **real ids**. Confidence < 0.5 →
-step 1 is verification, not action. `automatable=True` **only** on `risk=LOW`.
+step 1 is verification, not action. `automatable=True` **only** on `risk=LOW` — asserted in
+`build_runbook`, not left to template authors.
 
-**Failure cases** Generic advice ("investigate the node") · automatable on a MEDIUM step.
+**⚠️ THE STUB'S TEMPLATES WERE FOR FAULT CLASSES THAT NO LONGER EXIST.** It specified
+THERMAL_THROTTLE, NIC_DEGRADATION and ECC_STORM; the data-analysis pass deleted all three,
+because the trace has no temperature, ECC or per-link network data. Implemented templates cover
+the six surviving actionable classes. `UNKNOWN`/`JOB_FAILURE`/`NONE` gather evidence and take
+no action — confident remediation for an unidentified fault is indistinguishable from the
+evidence-derived kind, which makes it worse than none.
+
+**Substrate discipline:** with no attribution, `culprit_node` is `None` and the runbook names
+only the **job and rank**. It must never emit `kubectl cordon None`, or a machine name it
+inferred — that is R-05's forbidden join wearing a shell prompt.
+
+**Failure cases** Generic advice ("investigate the node") · automatable on a MEDIUM step ·
+a command containing `None` · naming a machine without attribution.
 
 **Future** Execute path with dry-run diff.
 

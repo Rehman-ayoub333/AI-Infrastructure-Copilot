@@ -10,7 +10,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -197,11 +197,36 @@ class Settings(BaseSettings):
     )
 
     # ---------------------------------------------------------------- economics
-    usd_per_gpu_hour: float = Field(
-        default=2.50,
-        description="List price anchor for the dollar meter. Cite your source on the demo "
-        "slide -- judges from this industry will know if it is wrong.",
+    usd_per_gpu_hour: float | None = Field(
+        default=None,
+        description="OFF BY DEFAULT, and the meter reads in GPU-hours instead.\n\n"
+        "This was 2.50 with the comment 'cite your source on the demo slide'. No "
+        "source was ever cited -- DATA_ANALYSIS.md B-07 still reads 'price: still "
+        "a placeholder'. 2.50 was a plausible-looking number, which is the most "
+        "dangerous kind: nobody questions it, and it silently multiplies every "
+        "figure the demo puts on screen.\n\n"
+        "Rule 0 has no exception for the number we most want to be big. Wasted "
+        "GPU-hours are fully MEASURED from the trace; dollars require a price we "
+        "do not have. So GPU-hours are the unit, and an operator with a real "
+        "price for their own fleet can set this -- together with a source.",
     )
+    usd_per_gpu_hour_source: str = Field(
+        default="",
+        description="REQUIRED whenever usd_per_gpu_hour is set. A price with no "
+        "provenance is exactly the thing this change removed; re-adding one "
+        "silently would defeat the point. Validated below, not by convention.",
+    )
+
+    @model_validator(mode="after")
+    def _price_requires_a_source(self) -> Settings:
+        if self.usd_per_gpu_hour is not None and not self.usd_per_gpu_hour_source.strip():
+            raise ValueError(
+                "COPILOT_USD_PER_GPU_HOUR is set but COPILOT_USD_PER_GPU_HOUR_SOURCE is "
+                "empty. Every price on screen must name where it came from -- set both "
+                "or neither, and the meter reads in GPU-hours when neither is set."
+            )
+        return self
+
     checkpoint_interval_min: float = Field(
         default=30.0,
         description="Assumed checkpoint cadence, used to project loss-if-undetected. "

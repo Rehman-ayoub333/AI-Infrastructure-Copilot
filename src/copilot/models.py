@@ -365,26 +365,66 @@ class Diagnosis(BaseModel):
 
 
 class CostImpact(BaseModel):
-    """Dollars. Computed from measured degradation -- never hardcoded, never guessed
-    without flagging it."""
+    """Wasted capacity. Computed from measured degradation -- never hardcoded.
+
+    THE PRIMARY UNIT IS GPU-HOURS, NOT DOLLARS.
+
+    Dollars were the original design and the original mistake. A dollar figure is
+    the product of wasted GPU-hours -- which we MEASURE -- and a price per
+    GPU-hour, which we do not have. `DATA_ANALYSIS.md` B-07 has carried "price:
+    still a placeholder; cite one" since the beginning and no source was ever
+    cited. Rule 0 says a number without a source does not ship, and that rule
+    does not get an exception for the number the demo most wants to be big.
+
+    GPU-hours are fully derived from the trace: cohort size x duration x measured
+    degradation. Nothing is assumed, so nothing needs an asterisk, and an
+    infrastructure audience reads GPU-hours natively -- they can apply their own
+    price, which is more useful to them than ours would have been anyway.
+
+    The dollar fields remain as an OPTIONAL overlay for an operator who has a
+    real price for their own fleet. They are None unless `usd_per_gpu_hour` is
+    configured WITH a source (config.py refuses one without the other), and any
+    run that populates them is `estimated=True` by construction.
+    """
 
     anomaly_id: str
-    gpu_count: int
-    usd_per_gpu_hour: float
+    gpu_count: int = Field(description="Cohort size. The WHOLE job pays -- see burn_rate.")
     degradation_factor: float = Field(
         ge=0.0,
         le=1.0,
         description="Fraction of throughput lost. 0.04 = 4% slower. MEASURED from telemetry.",
     )
-    burn_rate_usd_per_min: float = Field(description="Money being wasted right now")
-    elapsed_waste_usd: float = Field(description="Wasted since onset_ts")
-    projected_waste_usd: float = Field(
-        description="Projected additional loss if undetected until the next checkpoint"
+
+    # ---- measured, always present -------------------------------------------
+    burn_rate_gpu_hours_per_min: float = Field(
+        description="GPU-hours burned per wall-clock minute, right now. "
+        "gpu_count * degradation_factor / 60."
     )
+    elapsed_waste_gpu_hours: float = Field(description="Wasted since onset_ts")
+    projected_waste_gpu_hours: float = Field(
+        description="Additional loss if undetected until the next checkpoint"
+    )
+
+    # ---- optional overlay, only with a cited price ---------------------------
+    usd_per_gpu_hour: float | None = Field(
+        default=None, description="None unless the operator configured a price WITH a source."
+    )
+    price_source: str | None = Field(
+        default=None, description="Where the price came from. Rendered next to any dollar figure."
+    )
+    burn_rate_usd_per_min: float | None = None
+    elapsed_waste_usd: float | None = None
+    projected_waste_usd: float | None = None
+
     estimated: bool = Field(
         default=False,
         description="True if any input was assumed rather than measured. The UI MUST show this.",
     )
+
+    @property
+    def has_dollars(self) -> bool:
+        """The console renders the dollar row only when this is True."""
+        return self.burn_rate_usd_per_min is not None
 
 
 # --------------------------------------------------------------------------- remediation
@@ -408,7 +448,13 @@ class Runbook(BaseModel):
     title: str
     steps: list[RemediationStep]
     estimated_recovery_min: float
-    estimated_savings_usd: float
+    estimated_savings_gpu_hours: float = Field(
+        description="What acting now avoids. Same unit as CostImpact -- see the note there "
+        "on why this is not dollars."
+    )
+    estimated_savings_usd: float | None = Field(
+        default=None, description="Only when a cited price is configured."
+    )
 
 
 # --------------------------------------------------------------------------- ground truth

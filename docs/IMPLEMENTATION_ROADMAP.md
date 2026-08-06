@@ -146,11 +146,11 @@ Phase 4 risk and it is not something tests can retire.
 
 **Effort** 6–8 h. **Priority** P0 (cost) / P1 (runbook).
 
-| ID | Task | Diff | Time | Deps | Success criteria |
-|---|---|---|---|---|---|
-| T-27 | `economics/cost.py` | ▪▪ | 3 h | T-24 | measured degradation; clamps at 1.0; `estimated` set correctly; **cited price** |
-| T-28 | `remediate/runbook.py` | ▪▪ | 3 h | T-27 | real ids in every command; `automatable` only on LOW; verify-first below 0.5 confidence |
-| T-29 | Tests | ▪▪ | 2 h | T-28 | no generic steps; clamp cases |
+| | ID | Task | Diff | Time | Deps | Success criteria |
+|---|---|---|---|---|---|---|
+| ✅ | T-27 | `economics/cost.py` | ▪▪ | 3 h | T-24 | measured degradation; clamps at 1.0 and at 0.0; LOUD ratio read as a ratio; `estimated` set correctly; ~~**cited price**~~ → **no price was ever cited, so the meter reads in GPU-HOURS** and dollars need a price *plus* a source |
+| ✅ | T-28 | `remediate/runbook.py` | ▪▪ | 3 h | T-27 | real ids in every command; `automatable` only on LOW (asserted, not assumed); verify-first below 0.5 confidence; **never names a machine without attribution** |
+| ✅ | T-29 | Tests | ▪▪ | 2 h | T-28 | **57 tests**: no generic steps, clamp cases both ends, price-without-source refused, R-05 discipline in commands |
 
 ---
 

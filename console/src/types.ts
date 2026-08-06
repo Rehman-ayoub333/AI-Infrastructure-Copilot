@@ -56,14 +56,33 @@ export interface Diagnosis {
   used_fallback: boolean;
 }
 
+/**
+ * THE METER READS IN GPU-HOURS. The dollar fields are an optional overlay and
+ * are null unless the operator configured a price together with its source --
+ * no GPU-hour price is cited anywhere in this project, and a plausible-looking
+ * number with no provenance multiplies every figure on screen.
+ *
+ * Render the `*_gpu_hours` fields as the headline. Render the dollar row ONLY
+ * when `burn_rate_usd_per_min !== null`, and show `price_source` beside it.
+ */
 export interface CostImpact {
   anomaly_id: string;
+  /** Cohort size. The whole job pays -- synchronous collectives. */
   gpu_count: number;
-  usd_per_gpu_hour: number;
   degradation_factor: number;
-  burn_rate_usd_per_min: number;
-  elapsed_waste_usd: number;
-  projected_waste_usd: number;
+
+  // measured, always present
+  burn_rate_gpu_hours_per_min: number;
+  elapsed_waste_gpu_hours: number;
+  projected_waste_gpu_hours: number;
+
+  // optional overlay, only with a cited price
+  usd_per_gpu_hour: number | null;
+  price_source: string | null;
+  burn_rate_usd_per_min: number | null;
+  elapsed_waste_usd: number | null;
+  projected_waste_usd: number | null;
+
   /** If true the UI MUST visually distinguish this from a measured figure. */
   estimated: boolean;
 }
@@ -84,5 +103,7 @@ export interface Runbook {
   title: string;
   steps: RemediationStep[];
   estimated_recovery_min: number;
-  estimated_savings_usd: number;
+  /** Same unit as CostImpact -- see the note there on why this is not dollars. */
+  estimated_savings_gpu_hours: number;
+  estimated_savings_usd: number | null;
 }

@@ -553,7 +553,12 @@ can make.
 - **Duration:** `end_time − start_time` from the instance table.
 - **Waste:** `plan_gpu` requested vs `gpu_wrk_util` used → *"this job reserved 4 GPUs and used
   1.2"* is computable, real, and immediately legible to an infrastructure audience.
-- **Price:** still a placeholder (B-07). GPU-hour prices for V100/T4 are public; cite one.
+- **Price:** ~~still a placeholder (B-07)~~ **RESOLVED AT T-27 BY REMOVING IT.** No price was
+  ever cited, so the meter now reads in **GPU-hours** and dollars are an optional overlay that
+  requires a price *and* its source (`config.py` refuses one without the other). This is
+  strictly better than citing a US-cloud list price for Alibaba PAI hardware, which would have
+  been an assumption dressed as a citation. An infrastructure audience can apply its own price;
+  GPU-hours are the number we can actually defend.
 - **[UNVERIFIED]** — total reclaimable GPU-hours across the trace. This is the single most
   quotable number available to us. **Compute it.**
 

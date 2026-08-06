@@ -102,10 +102,18 @@ Two things T-01 does not yet cover, both flagged rather than quietly dropped:
 | ✓ | ID | Task | Diff | Time | Deps | Success criteria |
 |---|---|---|---|---|---|---|
 | ✅ | T-17 | CSV → Parquet conversion (one-time) | ▪▪ | 2 h | V-05 | uses `.header` names; filters applied; **477.4 MB** output (under 500 MB), 4.0 GB of CSV in ~58 s |
-| T-18 | `adapters/pai.py` cohort extraction | ▪▪▪ | 4 h | T-17 | `task_name='worker'`, `inst_num≥4`, `cap_gpu>0`, `gpu_wrk_util>0` |
-| T-19 | `attribution/context.py` | ▪▪▪ | 4 h | T-18 | zero orphans; **never joins on `inst_id`**; co-location + GPU-sharing peers |
-| T-20 | Substrate B cohort detection (reuse T-07/T-08) | ▪▪ | 2 h | T-19 | same algorithm, duration spread signal |
-| T-21 | Tests | ▪▪ | 2 h | T-20 | join integrity; filter correctness |
+| ✅ | T-18 | `adapters/pai.py` cohort extraction | ▪▪▪ | 4 h | T-17 | all four filters applied; `cap_gpu>0` moved to the view so CPU-only exclusions stay distinguishable from real orphans |
+| ✅ | T-19 | `attribution/context.py` | ▪▪▪ | 4 h | T-18 | **0 orphans, 0 fan-out**; `inst_id` absent from the Parquet entirely; peers require lifetime overlap. **median 47 ms, max 134 ms** (budget 200) |
+| ✅ | T-20 | Substrate B cohort detection (reuse T-07/T-08) | ▪▪ | 2 h | T-19 | `cohort_outliers()` reuses the median/MAD reasoning on duration spread; MAD=0 drops the z-score only, as `divergence.py` does |
+| ✅ | T-21 | Tests | ▪▪ | 2 h | T-20 | 21 passed: join integrity, fan-out, filters, peer overlap, provenance wording, latency. `integration`-marked; skip cleanly without Parquet |
+
+**PHASE 3 COMPLETE.** Attribution assembles for a real `worker_name` in **median 47 ms / max
+134 ms**, with **zero orphans and zero join fan-out**. Substrate B is viable (V-05: 166,515
+cohorts against a threshold of 500), so the agent's 5 Substrate-B tools have a real backend
+rather than stubs.
+
+Build it once with `python -m copilot.replay.adapters.pai`, then the materialised
+`attribution` table persists in `data/copilot.duckdb`.
 
 ---
 

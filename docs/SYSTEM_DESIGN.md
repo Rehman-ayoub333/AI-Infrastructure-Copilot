@@ -147,18 +147,57 @@ precedes the confirmation. Asserted in tests.
 | `instances` | B | instance | ~10⁶ (dev subset ~10⁵) | at startup |
 | `sensor` | B | instance | same | at startup |
 | `machine_metric` | B | instance | same | at startup |
-| `machine_spec` | B | machine | ~10³ | at startup |
-| `attribution` | B | instance (view) | — | view, not table |
+| `machine_spec` | B | machine | 1,897 | at startup |
+| `attribution` | B | instance | **4,774,809** | **materialised TABLE, built once** |
 
 **Decisions**
 
 - **Parquet on disk, DuckDB reads directly.** No ETL step, no import wait at startup.
-- **`attribution` is a VIEW**, not a materialised table. DuckDB is fast enough, and a view
-  cannot go stale.
 - **Substrate A is written per run and truncated on reset.** It is 3k rows; correctness beats
   cleverness.
-- **No index tuning until profiling shows a need.** DuckDB is columnar; premature indexing is
-  wasted hackathon time.
+- **No indexes on `samples`.** It is read by time RANGE, which DuckDB's zone maps already
+  prune. Measured: the three indexes the schema originally declared cost **5× on write**
+  (0.88 s vs 0.18 s per 100k rows) and bought nothing on read.
+- **`attribution` is MATERIALISED, ordered by `machine`, with one index on `worker_name`.**
+  This reverses two earlier decisions. See below.
+
+### ⚠ Correction — the two claims this section used to make were both wrong
+
+This section previously stated *"`attribution` is a VIEW, not a materialised table. DuckDB is
+fast enough"* and *"no index tuning until profiling shows a need."* Profiling showed the need.
+**The assumption was wrong; recording what replaced it and why.**
+
+Measured, assembling one `AttributionContext` for a real `worker_name`, against a 200 ms budget:
+
+| Configuration | median | max |
+|---|---|---|
+| **VIEW over 5 Parquet files** (as originally specified) | **12,000 ms** | — |
+| materialised, unordered, no index | 211 ms | — |
+| materialised, `ORDER BY machine`, no index | 114 ms | **6,999 ms** |
+| **materialised, `ORDER BY machine` + `worker_name` index** | **47 ms** | **134 ms** |
+
+Both parts are load-bearing and they do different jobs:
+
+- **`ORDER BY machine`** clusters each machine's instances into contiguous row groups, so the
+  co-located-peer lookup prunes by zone map. Without it the *tail* is 7 seconds even though the
+  median looks acceptable — a median-only measurement would have missed this.
+- **The `worker_name` index** serves the suspect lookup, which is an exact point query into
+  4.8 M rows. That is what an ART index is for, and it is why `samples` (range scans) has none
+  while `attribution` (point lookups) has one. The difference is the access pattern, not
+  inconsistency.
+
+**Cost of the correction.** Building takes ~95 s, so it is **persisted** to `data/copilot.duckdb`
+and built once per clone by `make setup` / `make attribution`. Later processes open it in under
+a second, and registration touches one row group so the demo's first anomaly is not the call
+that pays to page the table in.
+
+**The "a view cannot go stale" argument does not apply here.** The Parquet underneath is a
+one-time conversion of a frozen, read-only public trace. Nothing can change under it.
+
+**Consequence to keep in mind:** `attribution` is now a *build artifact* in gitignored `data/`,
+so a clean clone does not have it. Everything downstream calls `attribution_ready()` and
+degrades to detection-only rather than erroring (§9), and `make setup` exits 0 when the trace
+is absent.
 
 **Rejected:** Postgres (setup cost), SQLite (poor analytics), pandas-only (Tier B too large),
 Redis (nothing to cache), ClickHouse (a server).
@@ -202,6 +241,7 @@ that cannot fail during a five-minute demo.**
 | Ragged/degenerate window | Detector abstains, logs, continues | Measured: job_2 tail (D-23) |
 | WebSocket drops | Console holds last frame, auto-reconnects | Blanking looks broken on stage |
 | Cohort < 4 in a window | Abstain, emit nothing | Cross-rank stats meaningless |
+| **Substrate B never built** | `attribution_ready()` is False; agent runs Substrate A tools only | A clean clone has no `data/`. Attribution is an enhancement, never load-bearing |
 
 **Principle: every failure degrades to a still-demoable state. Nothing raises to the terminal.**
 

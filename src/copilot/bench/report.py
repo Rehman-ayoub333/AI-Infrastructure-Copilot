@@ -82,7 +82,7 @@ def render_table(summary: dict) -> str:
     lines.append("  HOW TO READ THIS")
     lines.append(
         f"  • Baseline is at its OWN BEST operating point: swept "
-        f"{bl['sweep']['min']}–{bl['sweep']['max']} step {bl['sweep']['step']}, "
+        f"{bl['sweep']['min']}-{bl['sweep']['max']} step {bl['sweep']['step']}, "
         f"best F1 {bl['best_f1']} at {bl['best_threshold']}."
     )
     lines.append("    Ties broken in its favour. Beating a badly-tuned baseline proves nothing.")

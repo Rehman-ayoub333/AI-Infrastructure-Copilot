@@ -90,7 +90,7 @@ Two things T-01 does not yet cover, both flagged rather than quietly dropped:
 | ✅ | T-13 | `bench/baseline.py` with 400–900 sweep | ▪▪ | 2.5 h | T-12 | reports **best-case** F1 at its own optimum. **Best is thr=820, F1=0.146, 3/19 detected, 46 control FPs.** Rising-edge alerting, ties broken in its favour |
 | ✅ | T-14 | `bench/harness.py` | ▪▪▪ | 3 h | T-13 | scores split by class; job_2 FP count for both (**0 vs 46**); **7.4 s**, well under 3 min. Adds a per-job hindsight oracle |
 | ✅ | T-15 | `bench/report.py` | ▪▪ | 2 h | T-14 | screenshot-ready table; embeds config + git SHA + dataset checksums; **names the conceded cases and prints the corpus skew on the same screenshot** |
-| | T-16 | Tests | ▪▪ | 2 h | T-15 | TTD from onset; deadline symmetric |
+| ✅ | T-16 | Tests | ▪▪ | 2 h | T-15 | TTD from onset; deadline symmetric and inclusive for both systems; rising-edge fairness; full-pipeline checks marked `integration` |
 
 ---
 

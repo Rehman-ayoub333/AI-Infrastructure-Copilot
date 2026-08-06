@@ -228,6 +228,10 @@ def run_benchmark(settings: Settings | None = None) -> tuple[BenchmarkReport, di
             "copilot": copilot_control_fps,
             "baseline": baseline_control_fps,
         },
+        # Named explicitly rather than left as a rhetorical concession. These are
+        # the incidents the baseline genuinely catches; saying so by name is what
+        # makes the rest of the table credible.
+        "conceded_to_baseline": sorted(r.incident_id for r in baseline_results if r.detected),
         "fault_class_accuracy": {
             "copilot": 1.0,
             # N/A, not 0. It never attempts classification; scoring zero would

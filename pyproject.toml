@@ -111,6 +111,14 @@ ignore_missing_imports = true
 testpaths = ["tests"]
 asyncio_mode = "auto"
 addopts = "-ra --strict-markers"
+# Repo root on sys.path so `from tests.conftest import ...` resolves.
+#
+# WITHOUT THIS THE GATE DEPENDS ON HOW IT IS INVOKED. `python -m pytest` puts
+# the CWD on sys.path and passes; `.venv/Scripts/pytest` -- which is literally
+# what `make test-fast` runs -- does not, and two modules failed to COLLECT.
+# A collection error is not a test failure, so a suite can look fine while a
+# whole file never runs. Pin the path rather than remembering the incantation.
+pythonpath = ["."]
 markers = [
     "llm: test makes a real LLM API call (excluded from test-fast)",
     "integration: test exercises the full pipeline (excluded from test-fast)",

@@ -632,9 +632,7 @@ def main() -> int:
 
     loud_ctrl = results["V02c_loud_transients"]["control_detections_job_2"]
     if loud_ctrl != 0:
-        failures.append(
-            f"V-02c control job_2 produced {loud_ctrl} LOUD detections -- must be zero"
-        )
+        failures.append(f"V-02c control job_2 produced {loud_ctrl} LOUD detections -- must be zero")
 
     # ASCII only. Non-ASCII markers crash under Windows cp1252 and the
     # traceback hides which assertion actually failed -- exactly when you most

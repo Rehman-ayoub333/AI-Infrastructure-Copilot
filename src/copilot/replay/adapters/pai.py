@@ -106,12 +106,20 @@ NEEDED_COLUMNS: dict[str, list[str]] = {
 #:   cap_gpu > 0         -- CPU-only machines exist and would pollute every
 #:                          co-location statistic
 #:   gpu_wrk_util > 0    -- zeros are common and poison medians
-FILTERS: dict[str, str] = {
+FILTERS: dict[str, str | None] = {
     "pai_task_table": "task_name = 'worker'",
     "pai_instance_table": "task_name = 'worker' AND worker_name IS NOT NULL",
     "pai_sensor_table": "task_name = 'worker' AND gpu_wrk_util > 0 AND worker_name IS NOT NULL",
     "pai_machine_metric": "worker_name IS NOT NULL",
-    "pai_machine_spec": "cap_gpu > 0",
+    # machine_spec is NOT filtered here, deliberately. It is 1,897 rows / 73 KB,
+    # so there is nothing to gain -- and filtering it at conversion destroys the
+    # ability to tell two very different things apart later:
+    #   * an instance on a CPU-only machine  -> correctly EXCLUDED by cap_gpu>0
+    #   * an instance whose machine is absent -> a real orphan, must be zero
+    # With the filter baked in, both look identical (no spec row) and the M-08
+    # zero-orphan assertion becomes unfalsifiable. cap_gpu>0 is applied in the
+    # `attribution` view instead.
+    "pai_machine_spec": None,
 }
 
 

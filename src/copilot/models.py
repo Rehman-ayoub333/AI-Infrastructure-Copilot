@@ -235,6 +235,84 @@ class Anomaly(BaseModel):
     )
 
 
+# --------------------------------------------------------------------------- attribution
+
+#: The two strings that stop cross-substrate overclaim. RISK_ANALYSIS R-05 is the
+#: highest residual risk in the project, and these are enforcement layer 1 of 4
+#: (the others: the agent system prompt, the console provenance chip, and the
+#: presenter's rehearsed language).
+TIER_B_PROVENANCE = "tier_b_cluster_context"
+TIER_B_CAVEAT = (
+    "Same cluster, different jobs. Substrate A and Substrate B share NO join key, "
+    "so this is plausible cause observed in the same cluster -- never the cause of "
+    "a Substrate A worker's problem. Say 'consistent with', never 'because'."
+)
+
+
+class Peer(BaseModel):
+    """Another instance sharing a machine with the suspect."""
+
+    worker_name: str
+    job_name: str
+    gpu_name: str | None = None
+    gpu_wrk_util: float | None = None
+    overlap_s: float = Field(description="Seconds of lifetime overlap with the suspect")
+
+
+class AttributionContext(BaseModel):
+    """Everything the agent needs to reason about WHY.
+
+    Every field maps to a real column -- see DATA_ANALYSIS.md section 3.
+
+    Lives in the contract rather than in attribution/context.py because it
+    crosses into agent/, economics/ and remediate/ (M-01: nothing may import a
+    shape from anywhere else).
+    """
+
+    worker_name: str
+    machine: str
+    gpu_name: str | None
+
+    # --- the causal signals -------------------------------------------------
+    colocated_workers: float = Field(description="machine_metric.machine_num_worker")
+    machine_load_1: float = Field(description="machine_metric.machine_load_1")
+    machine_cpu_iowait: float = Field(description="machine_metric.machine_cpu_iowait")
+    machine_gpu_pct: float = Field(description="machine_metric.machine_gpu")
+
+    # --- plan vs actual -----------------------------------------------------
+    plan_gpu_pct: float | None = Field(description="task.plan_gpu; <100 => GPU sharing")
+    gpu_wrk_util_pct: float | None = Field(description="sensor.gpu_wrk_util")
+
+    # --- hardware -----------------------------------------------------------
+    gpu_type: str = Field(
+        description="machine_spec.gpu_type -- the ACTUAL hardware the instance ran on. "
+        "MEASURED: never null across all 1,897 machines, so this is always known."
+    )
+    gpu_type_requested: str | None = Field(
+        default=None,
+        description="task.gpu_type -- what the USER asked for, and a different fact "
+        "from what they got. MEASURED null on 217,738 of 1,261,050 tasks (16.6%; "
+        "2.3% within the inst_num>=4 worker cohort). Null means NO TYPE WAS "
+        "REQUESTED, which is information -- the scheduler was free to place the job "
+        "anywhere. It is never defaulted or back-filled from gpu_type: doing so "
+        "would invent a user intent that was not expressed, and would silently "
+        "destroy the plan-vs-actual comparison this field exists for.",
+    )
+    cap_gpu: int
+
+    # --- peers --------------------------------------------------------------
+    colocated_peers: list[Peer] = Field(default_factory=list)
+    gpu_sharing_peers: list[Peer] = Field(default_factory=list)
+
+    # --- provenance ---------------------------------------------------------
+    provenance: str = Field(
+        default=TIER_B_PROVENANCE,
+        description="NEVER remove. The console renders a chip from this and the "
+        "agent prompt keys off it.",
+    )
+    caveat: str = Field(default=TIER_B_CAVEAT)
+
+
 # --------------------------------------------------------------------------- diagnosis
 
 

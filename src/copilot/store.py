@@ -199,6 +199,206 @@ class Store:
             }
         return out
 
+    # ------------------------------------------------------- substrate B
+
+    def register_parquet(self, parquet_dir: Path, materialize: bool = True) -> None:
+        """Register the Substrate B Parquet files and build `attribution`.
+
+        The source tables stay VIEWS over Parquet -- no import wait, and a view
+        cannot go stale (SYSTEM_DESIGN section 6).
+
+        `attribution` is MATERIALISED, which reverses that section's default on
+        measured grounds. M-03 already anticipated it: "Materialise `attribution`
+        if profiling demands it." Profiling demanded it.
+
+        MEASURED, one context build against a 200 ms budget:
+
+            as a VIEW over 5 Parquet files          12,000 ms   (60x over)
+            materialised, unordered, no index          211 ms   (still over)
+            materialised, ORDER BY machine, no index   114 ms median / 6,999 ms max
+            materialised, ORDER BY machine + index      24 ms median /    68 ms max
+
+        Both parts matter and they do different jobs. ORDER BY machine clusters
+        each machine's instances into contiguous row groups so the peer lookup
+        prunes by zone map -- without it the tail is 7 seconds. The worker_name
+        index serves the suspect lookup, which is a point query into 4.8M rows.
+
+        Building costs ~95 s, so it is PERSISTED: pass a real db_path and the
+        build happens once, ever. Subsequent processes open it instantly. A
+        memory-backed Store rebuilds each time, which is fine for tests.
+
+        Pass materialize=False for the original view semantics.
+        """
+        missing = [
+            t
+            for t in (
+                "pai_instance_table",
+                "pai_sensor_table",
+                "pai_machine_metric",
+                "pai_machine_spec",
+                "pai_task_table",
+            )
+            if not (parquet_dir / f"{t}.parquet").exists()
+        ]
+        if missing:
+            raise FileNotFoundError(
+                f"Substrate B Parquet missing: {missing}. Run "
+                "`python -m copilot.replay.adapters.pai` once to build it."
+            )
+
+        for table in (
+            "pai_instance_table",
+            "pai_sensor_table",
+            "pai_machine_metric",
+            "pai_machine_spec",
+            "pai_task_table",
+        ):
+            path = (parquet_dir / f"{table}.parquet").as_posix()
+            short = table.removeprefix("pai_").removesuffix("_table")
+            self._conn.execute(
+                f"CREATE OR REPLACE VIEW {short} AS SELECT * FROM read_parquet('{path}')"
+            )
+
+        # THE JOIN KEY IS worker_name, NEVER inst_id.
+        #
+        # inst_id is a JOB identifier repeated across every instance of a job.
+        # Joining on it produces a cartesian product that looks plausible and
+        # raises nothing -- M-08 lists it first among failure cases. It is not
+        # even carried in the Parquet, so the mistake is now unavailable.
+        #
+        # cap_gpu > 0 is applied HERE rather than at conversion, so that a
+        # CPU-only machine (correctly excluded) stays distinguishable from a
+        # machine missing entirely (a real orphan, which must be zero).
+        if materialize and self._attribution_is_built():
+            # Touch the index and one row group so the FIRST real request is not
+            # the one that pays to page the table in from disk. MEASURED: without
+            # this the first build() is 290 ms and every later one is under 80.
+            # A demo's first anomaly is exactly the call you cannot afford to be
+            # the slow one.
+            self._conn.execute(
+                "SELECT worker_name, machine FROM attribution "
+                "WHERE worker_name = (SELECT worker_name FROM attribution LIMIT 1)"
+            ).fetchall()
+            return
+
+        kind = "TABLE" if materialize else "VIEW"
+        self._conn.execute(f"DROP {kind} IF EXISTS attribution")
+        self._conn.execute(
+            f"""
+            CREATE {kind} attribution AS
+            SELECT
+                i.worker_name,
+                i.job_name,
+                i.machine,
+                i.status,
+                i.start_time,
+                i.end_time,
+                (i.end_time - i.start_time)        AS duration_s,
+                s.gpu_name,
+                s.gpu_wrk_util,
+                s.cpu_usage,
+                s.read_count,
+                s.write_count,
+                m.machine_num_worker,
+                m.machine_load_1,
+                m.machine_cpu_iowait,
+                m.machine_gpu,
+                sp.gpu_type,
+                sp.cap_gpu,
+                t.plan_gpu,
+                t.inst_num,
+                t.gpu_type                          AS gpu_type_requested
+            FROM instance i
+            LEFT JOIN sensor         s  ON s.worker_name = i.worker_name
+            -- machine_metric is DEDUPLICATED before the join. MEASURED: 2 of its
+            -- ~2M worker_names carry more than one row, and joining them raw
+            -- fans the view out by 3 rows. Tiny, and exactly the kind of silent
+            -- inflation that makes every co-location statistic slightly wrong
+            -- with nothing to show for it. One row per worker, latest window,
+            -- chosen deterministically so runs stay reproducible.
+            LEFT JOIN (
+                SELECT * FROM (
+                    SELECT *, row_number() OVER (
+                        PARTITION BY worker_name ORDER BY end_time DESC, start_time DESC
+                    ) AS _rn
+                    FROM machine_metric
+                ) WHERE _rn = 1
+            ) m ON m.worker_name = i.worker_name
+            JOIN      machine_spec   sp ON sp.machine    = i.machine AND sp.cap_gpu > 0
+            LEFT JOIN task           t  ON t.job_name    = i.job_name
+            -- Clusters each machine's instances into contiguous row groups so
+            -- the peer lookup prunes by zone map. Without it the tail latency
+            -- is 7 SECONDS; with it, 68 ms.
+            ORDER BY i.machine
+            """
+        )
+
+        if materialize:
+            # ONE index, on worker_name -- and none at all on `samples`. That is
+            # the access pattern talking, not inconsistency. `samples` is read by
+            # time RANGE, which zone maps already prune, so indexes there cost 5x
+            # on write and bought nothing. The suspect lookup here is an exact
+            # point query into 4.8M rows, which is what an ART index is for.
+            # No index on `machine`: ORDER BY already handles that access path,
+            # and adding it doubled build time for no measured gain.
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_attr_worker ON attribution(worker_name)"
+            )
+
+    def _attribution_is_built(self) -> bool:
+        """True when a persisted attribution table is already present."""
+        row = self._conn.execute(
+            "SELECT count(*) FROM duckdb_tables() WHERE table_name = 'attribution'"
+        ).fetchone()
+        if not row or not row[0]:
+            return False
+        populated = self._conn.execute("SELECT count(*) FROM attribution LIMIT 1").fetchone()
+        return bool(populated and populated[0])
+
+    def join_integrity(self) -> dict[str, int]:
+        """Row accounting across the attribution join. All three must reconcile.
+
+        A join that fans out raises nothing and looks plausible -- it just makes
+        every downstream statistic quietly wrong. This is the check that would
+        have caught joining on `inst_id`.
+        """
+        instances = self._conn.execute("SELECT count(*) FROM instance").fetchone()
+        cpu_only = self._conn.execute(
+            "SELECT count(*) FROM instance i JOIN machine_spec sp ON sp.machine = i.machine "
+            "WHERE sp.cap_gpu = 0"
+        ).fetchone()
+        attributed = self._conn.execute("SELECT count(*) FROM attribution").fetchone()
+        orphans = self._conn.execute(
+            "SELECT count(*) FROM instance i "
+            "LEFT JOIN machine_spec sp ON sp.machine = i.machine WHERE sp.machine IS NULL"
+        ).fetchone()
+
+        n_inst = int(instances[0]) if instances else 0
+        n_cpu = int(cpu_only[0]) if cpu_only else 0
+        n_attr = int(attributed[0]) if attributed else 0
+        return {
+            "instances": n_inst,
+            "excluded_cpu_only": n_cpu,
+            "orphans": int(orphans[0]) if orphans else 0,
+            "attribution_rows": n_attr,
+            # Zero means the join neither dropped nor duplicated anything.
+            "fanout": n_attr - (n_inst - n_cpu),
+        }
+
+    def orphan_worker_names(self, limit: int = 5) -> list[str]:
+        """Instances whose machine has no `machine_spec` row.
+
+        A silent orphan drop biases every co-location statistic downstream, so
+        this is asserted rather than hoped for (M-08).
+        """
+        rows = self._conn.execute(
+            "SELECT i.worker_name FROM instance i "
+            "LEFT JOIN machine_spec sp ON sp.machine = i.machine "
+            "WHERE sp.machine IS NULL LIMIT ?",
+            [limit],
+        ).fetchall()
+        return [r[0] for r in rows]
+
     def raw(self, sql: str, params: list[Any] | None = None) -> list[tuple[Any, ...]]:
         """Escape hatch for the benchmark harness. Do NOT use from detectors or
         agent tools -- they go through the typed helpers so they stay testable."""

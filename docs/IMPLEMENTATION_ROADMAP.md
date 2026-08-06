@@ -99,9 +99,9 @@ Two things T-01 does not yet cover, both flagged rather than quietly dropped:
 **Objective** Make root cause founded rather than illustrative.
 **Effort** 12–16 h. **Priority** P1. **Gated on V-05 ≥ 500 cohorts.**
 
-| ID | Task | Diff | Time | Deps | Success criteria |
-|---|---|---|---|---|---|
-| T-17 | CSV → Parquet conversion (one-time) | ▪▪ | 2 h | V-05 | uses `.header` names; filters applied; < 500 MB output |
+| ✓ | ID | Task | Diff | Time | Deps | Success criteria |
+|---|---|---|---|---|---|---|
+| ✅ | T-17 | CSV → Parquet conversion (one-time) | ▪▪ | 2 h | V-05 | uses `.header` names; filters applied; **477.4 MB** output (under 500 MB), 4.0 GB of CSV in ~58 s |
 | T-18 | `adapters/pai.py` cohort extraction | ▪▪▪ | 4 h | T-17 | `task_name='worker'`, `inst_num≥4`, `cap_gpu>0`, `gpu_wrk_util>0` |
 | T-19 | `attribution/context.py` | ▪▪▪ | 4 h | T-18 | zero orphans; **never joins on `inst_id`**; co-location + GPU-sharing peers |
 | T-20 | Substrate B cohort detection (reuse T-07/T-08) | ▪▪ | 2 h | T-19 | same algorithm, duration spread signal |

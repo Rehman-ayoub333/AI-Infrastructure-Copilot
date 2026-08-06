@@ -185,7 +185,7 @@ class TestDiagnosisLoop:
                 Response([submit()]),
             ]
         )
-        result = diagnose(anomaly, store, settings, client=client, baselines={0: 5.64})
+        result = diagnose(anomaly, store, settings, client=client)
 
         assert result.used_fallback is False
         assert len(result.evidence) >= MIN_TOOL_CALLS
@@ -203,7 +203,7 @@ class TestDiagnosisLoop:
                 Response([submit()]),
             ]
         )
-        result = diagnose(anomaly, store, settings, client=client, baselines={0: 5.64})
+        result = diagnose(anomaly, store, settings, client=client)
 
         assert len(result.evidence) == 2
         assert result.used_fallback is False
@@ -214,7 +214,7 @@ class TestDiagnosisLoop:
         """A retry storm on stage is worse than a thin answer. After one
         push-back we accept whatever comes next."""
         client = ScriptedClient([Response([submit()]), Response([submit()])])
-        result = diagnose(anomaly, store, settings, client=client, baselines={0: 5.64})
+        result = diagnose(anomaly, store, settings, client=client)
 
         assert result.used_fallback is False
         # Accepted with no evidence, so confidence is capped down, never up.
@@ -230,7 +230,7 @@ class TestDiagnosisLoop:
                 Response([submit()]),
             ]
         )
-        result = diagnose(anomaly, store, settings, client=client, baselines={0: 5.64})
+        result = diagnose(anomaly, store, settings, client=client)
 
         assert [e.step for e in result.evidence] == [1, 2]
         assert result.evidence[0].tool == "get_worker_baseline"
@@ -243,7 +243,7 @@ class TestDiagnosisLoop:
         capped = settings.model_copy(update={"agent_max_tool_calls": 3})
         client = ScriptedClient([Response([tool_use("compare_workers")]) for _ in range(10)])
 
-        result = diagnose(anomaly, store, capped, client=client, baselines={0: 5.64})
+        result = diagnose(anomaly, store, capped, client=client)
 
         assert len(client.calls) <= 4
         assert result.confidence <= 0.5  # forced conclusions are capped
@@ -259,7 +259,7 @@ class TestDiagnosisLoop:
                 Response([submit()]),
             ]
         )
-        result = diagnose(anomaly, store, settings, client=client, baselines={0: 5.64})
+        result = diagnose(anomaly, store, settings, client=client)
 
         assert result.used_fallback is False
         assert result.evidence[0].supports_hypothesis is False
@@ -281,7 +281,7 @@ class TestDiagnosisLoop:
                 Response([submit()]),
             ]
         )
-        diagnose(anomaly, store, settings, client=client, baselines={0: 5.64})
+        diagnose(anomaly, store, settings, client=client)
 
         assert client.calls
         for call in client.calls:
@@ -303,9 +303,7 @@ class TestNeverRaises:
     def test_any_exception_becomes_a_fallback(
         self, anomaly: Anomaly, store: Store, settings: Settings, failure: Exception
     ) -> None:
-        result = diagnose(
-            anomaly, store, settings, client=ScriptedClient([failure]), baselines={0: 5.64}
-        )
+        result = diagnose(anomaly, store, settings, client=ScriptedClient([failure]))
 
         assert result.used_fallback is True
         assert result.confidence <= MAX_FALLBACK_CONFIDENCE
@@ -323,7 +321,7 @@ class TestNeverRaises:
                 Response([bad]),  # repair also fails
             ]
         )
-        result = diagnose(anomaly, store, settings, client=client, baselines={0: 5.64})
+        result = diagnose(anomaly, store, settings, client=client)
 
         assert result.used_fallback is True
 
@@ -338,7 +336,7 @@ class TestNeverRaises:
                 Response([submit(confidence=0.62)]),
             ]
         )
-        result = diagnose(anomaly, store, settings, client=client, baselines={0: 5.64})
+        result = diagnose(anomaly, store, settings, client=client)
 
         assert result.used_fallback is False
         assert result.confidence == pytest.approx(0.62)
@@ -482,29 +480,28 @@ class TestTools:
 
         assert {"compare_workers", "get_worker_timeline", "get_worker_baseline"} <= names
 
-    def test_baseline_tool_distinguishes_change_from_always_slow(
+    def test_baseline_tool_abstains_when_no_baseline_exists(
         self, store: Store, settings: Settings
     ) -> None:
-        """The D-22 question, which is the whole product.
+        """The D-22 question is now answered by the detector itself.
 
-        The tool reports the DELTA half of the rule only. It must not claim a
-        detection, because persistence is the other half: on the live run it
-        told the model ranks 1 and 2 had "changed from their own baseline" when
-        the detector had correctly ignored both, and the model reasoned honestly
-        from that bad number to the wrong fault class. See AI_AGENT_DESIGN
-        section 11, defect 3.
+        This fixture holds 240s -- two 120s windows, against a 5-window baseline
+        requirement -- so no baseline can be established. The tool must SAY that
+        and return no verdict, rather than computing an opinion from too little
+        data. Abstaining is a real answer; guessing quietly is not.
+
+        The positive half of this behaviour cannot be tested on a synthetic store
+        at all, because the tool's verdict IS the detector's verdict now. It is
+        pinned on real data across all four jobs, every worker, by
+        test_acceptance_real_data.py::TestToolAgreesWithDetector.
         """
-        changed = ToolRegistry(store, "job_1", {0: 1.0}, settings)
-        always = ToolRegistry(store, "job_1", {0: 9.5}, settings)
+        data = ToolRegistry(store, "job_1", settings).execute("get_worker_baseline", {"rank": 0})[
+            "data"
+        ]
 
-        over = changed.execute("get_worker_baseline", {"rank": 0})["data"]
-        assert over["exceeds_delta_threshold"] is True
-        assert "NOT by itself a detection" in over["interpretation"]
-        assert str(settings.straggler_persistence_windows) in over["interpretation"]
-
-        under = always.execute("get_worker_baseline", {"rank": 0})["data"]
-        assert under["exceeds_delta_threshold"] is False
-        assert "not degrading" in under["interpretation"]
+        assert data["baseline_divergence_pct"] is None
+        assert data["changed_from_own_baseline"] is False
+        assert "no verdict is possible" in data["interpretation"]
 
     def test_unknown_tool_returns_error_not_raises(self, store: Store, settings: Settings) -> None:
         result = ToolRegistry(store, "job_1", settings=settings).execute("nope", {})
@@ -617,10 +614,94 @@ class TestTools:
                 Response([submit()]),
             ]
         )
-        result = diagnose(anomaly, store, bare, client=client, baselines={0: 5.64})
+        result = diagnose(anomaly, store, bare, client=client)
 
         assert result.used_fallback is False
         assert len(result.evidence) == 2
+
+
+class TestAlternativesAreAskedForOnce:
+    """MEASURED on a live run: the model submitted `alternatives_considered: []`
+    even though the field is `required` and its description said "must not be
+    empty". `required` constrains presence, not length."""
+
+    def test_empty_alternatives_triggers_one_more_ask(
+        self, anomaly: Anomaly, store: Store, settings: Settings
+    ) -> None:
+        client = ScriptedClient(
+            [
+                Response([tool_use("get_worker_baseline", rank=0)]),
+                Response([tool_use("compare_workers")]),
+                Response([submit(alternatives_considered=[])]),
+                Response([submit(alternatives_considered=["always-slow -- ruled out by delta"])]),
+            ]
+        )
+        result = diagnose(anomaly, store, settings, client=client)
+
+        assert result.alternatives_considered == ["always-slow -- ruled out by delta"]
+        assert result.used_fallback is False
+
+    def test_a_correct_diagnosis_is_never_lost_to_a_missing_field(
+        self, anomaly: Anomaly, store: Store, settings: Settings
+    ) -> None:
+        """If it comes back empty a second time we ACCEPT it. A thin answer beats
+        discarding a correct fault class over a presentational field."""
+        client = ScriptedClient(
+            [
+                Response([tool_use("get_worker_baseline", rank=0)]),
+                Response([tool_use("compare_workers")]),
+                Response([submit(alternatives_considered=[])]),
+                Response([submit(alternatives_considered=[])]),
+            ]
+        )
+        result = diagnose(anomaly, store, settings, client=client)
+
+        assert result.used_fallback is False
+        assert result.fault_class.value == "silent_straggler"
+        assert result.alternatives_considered == []
+
+    def test_schema_requires_a_non_empty_array(self) -> None:
+        from copilot.agent.prompts import SUBMIT_DIAGNOSIS_TOOL
+
+        field = SUBMIT_DIAGNOSIS_TOOL["input_schema"]["properties"]["alternatives_considered"]
+
+        assert field["minItems"] == 1
+        assert "alternatives_considered" in SUBMIT_DIAGNOSIS_TOOL["input_schema"]["required"]
+
+
+class TestEvidenceRendersRealNumbers:
+    """The evidence chain is a DEMO ASSET -- it goes on a slide.
+
+    MEASURED: after `get_worker_baseline` was rewritten to run the real detector,
+    its return keys changed but `_summarise` still asked for the old ones, so the
+    hero case rendered "now None%, delta Nonepp" on the reasoning slide. The
+    diagnosis itself was correct; the sentence describing it was not. Nothing
+    caught it because no test read the rendered string.
+    """
+
+    def test_summary_keys_exist_in_the_tool_output(self, store: Store) -> None:
+        """Pins the renderer to the tool. Either both change or neither does."""
+        from copilot.agent.diagnose import _summarise
+
+        registry = ToolRegistry(store, "job_1", Settings())
+        data = registry.execute("get_worker_baseline", {"rank": 0})["data"]
+
+        assert "None" not in _summarise("get_worker_baseline", data)
+
+    def test_every_tool_summarises_without_none(self, store: Store) -> None:
+        """Same guard across the whole Substrate A tool surface."""
+        from copilot.agent.diagnose import _summarise
+
+        registry = ToolRegistry(store, "job_1", Settings())
+        for name, args in (
+            ("get_worker_baseline", {"rank": 0}),
+            ("compare_workers", {}),
+            ("get_worker_timeline", {"rank": 0}),
+        ):
+            result = registry.execute(name, args)
+            assert result["ok"], f"{name} failed: {result.get('error')}"
+            summary = _summarise(name, result["data"])
+            assert "None" not in summary, f"{name} rendered a None: {summary}"
 
 
 def test_substrate_b_tool_results_carry_provenance(anomaly: Anomaly) -> None:

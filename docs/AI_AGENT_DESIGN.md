@@ -33,12 +33,37 @@ diagnose(anomaly: Anomaly, store: Store) -> Diagnosis
 | Property | Value |
 |---|---|
 | Model | `claude-sonnet-5` |
-| Temperature | **0** (reproducibility) |
-| Max tool calls | 8 (`agent_max_tool_calls`) |
+| ~~Temperature~~ | ~~0~~ — **REMOVED on this model; returns 400.** See §11 |
+| Max tool calls | **5** (`agent_max_tool_calls`) — was 8; ~2 calls/turn, so 5 ≈ 3 round trips |
 | Min tool calls | **2**, enforced by a push-back turn |
-| Wall-clock budget | < 15 s (demo pacing) |
+| Wall-clock budget | **< 30 s, p95** — derived below. ⛔ **NOT MET: 63 s median measured** |
 | Network failure | → deterministic fallback, `used_fallback=True` |
 | Raises | **never** — all exceptions become a fallback diagnosis |
+
+### The 30 s budget is DERIVED, not chosen
+
+The old 15 s was **guessed during planning, before anyone had run the model.** It had no source,
+and the first live run came in at 55 s against it.
+
+30 s is derived from the one constraint that actually exists: **`DEMO_PLAN.md` gives the agent
+the 1:35–2:05 segment — exactly 30 seconds of stage time.** The diagnosis must complete inside
+its own segment. That is the whole derivation, and it is the only number in this document that
+the demo can actually enforce.
+
+Anything faster is comfort, not requirement. Anything slower runs into the cost meter beat.
+
+### The budget is not met, and the number is 63 s
+
+Measured over five live runs (§11b): **51.2 / 58.2 / 63.0 / 65.1 / 75.4 s.** Median 63.0 s.
+
+`agent_max_tool_calls` was cut 8 → 5 to close the gap and **it did not work, because the diagnosis
+of the cause was wrong.** The run that used only 3 tool calls still took 51.2 s — the ceiling never
+bound. Latency is adaptive thinking per turn, not round trips, and reasoning effort is not being
+traded away for stage seconds.
+
+So this row stays red rather than being quietly relaxed to fit. The demo covers the gap by playing
+a **pre-recorded** run, stated as recorded — `demo/RECORDED_RUN.md`. The 5-call ceiling is kept
+anyway: it bounds worst-case spend, which is a thing it genuinely does.
 
 ---
 
@@ -235,7 +260,15 @@ is the direct answer to "what if it's wrong?"
 
 ---
 
-## 11. Live run observed — 2026-08-06
+## 11. Live runs observed — 2026-08-06
+
+Two rounds are recorded here, **and both are kept.** The first ran against a tool that handed the
+model a wrong number; the second against the corrected tool. The contrast is the point: the same
+model, reasoning soundly both times, reaches different conclusions because the evidence it was
+given differed. That is what a tool bug actually costs, and it is not visible from either run
+alone.
+
+### 11a. First run — the tool was wrong
 
 **First execution against the real model.** Everything before this was a scripted client, which
 cannot test the two things that matter most here: whether the model actually reaches for the
@@ -315,6 +348,87 @@ incomplete.**
   default here.
 - `agent_max_tool_calls = 8` is really ~4 turns, because the model batches. Worth restating in
   turns rather than calls.
+
+---
+
+### 11b. Second round — the tool is fixed, five runs
+
+`get_worker_baseline` now runs the real `DetectorPipeline` and reports **its** verdict. There is
+no second implementation of the rule left to drift: the `baselines` constructor parameter that
+allowed a caller to inject its own numbers has been deleted outright, and
+`TestToolAgreesWithDetector` pins tool verdict == detector emission for every worker in all four
+jobs. The tool's own schema description was rewritten too — it had gone on promising fields the
+rewrite removed.
+
+Defect 3 is closed. Two further defects surfaced in the process, both of which had been sitting
+in the demo path unnoticed:
+
+- **The evidence chain rendered `now None%, delta Nonepp` on the hero case.** `_summarise()` still
+  asked for the tool's *old* keys. The diagnosis was right; the sentence describing it — the one
+  that goes on the slide — was broken. Nothing caught it because no test read the rendered string.
+  Two now do.
+- **`alternatives_considered` came back `[]`** despite being `required` with a description reading
+  "must not be empty". `required` constrains presence, not length. Added `minItems: 1`, plus one
+  repair turn that asks again and then **accepts whatever comes back** — discarding a correct
+  fault class over a presentational field would be the worse error.
+
+#### The five runs
+
+| # | latency | tool calls | fault class | confidence |
+|---|---|---|---|---|
+| 1 | 51.2 s | 3 | `silent_straggler` | 0.55 |
+| 2 | 75.4 s | 4 | `hardware_heterogeneity` | 0.40 |
+| 3 | 65.1 s | 5 | `silent_straggler` | 0.55 |
+| 4 | 58.2 s | 5 | `colocation_interference` | 0.45 |
+| 5 — recorded as the demo fixture | 63.0 s | 4 | `silent_straggler` | 0.55 |
+
+**The fix works: run 5's chain is the argument we wanted.**
+
+> `get_worker_baseline(0)` → *baseline 5.64%, peak 14.35%, longest run 3/3 — CHANGED*
+> `get_worker_baseline(1)` → *baseline 4.34%, peak 17.14%, longest run 2/3 — no sustained change*
+
+Rank 1 peaks **higher** than rank 0 and is still correctly not a detection. That single contrast
+is D-22 and D-20 in two lines, and under the old tool it read the opposite way. The model then
+ruled out `hardware_heterogeneity` in its own words — *"a permanently-slower GPU would show flat
+elevated divergence from t=0, not a step up at t=600s"* — which is precisely the conclusion the
+bad number had pushed it toward in round one.
+
+#### ⚠️ But it reaches `silent_straggler` only 3 times in 5
+
+This must be said plainly, because it would be easy to record the good run and imply it is
+typical. **Runs 3 and 4 gathered byte-identical evidence and concluded differently.** With
+`temperature` removed from this model class, we have no knob for it.
+
+Why this is survivable, and why it is not swept up:
+
+1. **No measured claim depends on the agent.** The detector never calls a model; `make bench`
+   scores detector output only. Detection rate and TTD are identical whichever way the agent
+   lands. This was always the architecture (§1) — the variance tests it rather than threatens it.
+2. **The dissents are defensible.** Run 2 argued rank 0 was already elevated before t=600 and that
+   ranks 0–2 cluster together, so this reads as a standing difference rather than an incident.
+   `VALIDATION_REPORT.md` §6.4c independently records that worker 0's margin is minimal. The model
+   is disagreeing with a genuinely marginal call, not confabulating.
+3. **Confidence tracked it.** Every run landed at 0.40–0.55. Nothing was confidently wrong. A
+   well-calibrated 0.55 on a marginal case is the correct output, and §9's calibration
+   instruction is what produced it.
+
+The honest framing on stage is *"the detector is deterministic; the explanation is a model, and it
+reads this marginal case two ways"* — see `demo/RECORDED_RUN.md`.
+
+#### ⛔ Latency: 5 tool calls did NOT reach the 30 s budget
+
+Measured across the five runs: **51.2 / 58.2 / 63.0 / 65.1 / 75.4 s — median 63.0 s, max 75.4 s.**
+Against the derived 30 s budget (§2) that is 2.1× over at the median.
+
+**Reporting this rather than cutting further, because the premise behind the cut was wrong.**
+`agent_max_tool_calls` was lowered 8 → 5 on the theory that latency came from round trips. Run 1
+used **3** tool calls — well inside even the new budget — and still took 51.2 s. The budget never
+bound. The cost is adaptive thinking per turn, and reasoning effort is explicitly not being traded
+away to buy stage seconds: depth per call is the product.
+
+So the 30 s budget stands as the **target**, unmet, and the demo covers the gap the way the gap is
+actually covered — with a pre-recorded run (`demo/RECORDED_RUN.md`), disclosed as recorded. The
+5-call ceiling is kept regardless: it bounds worst-case spend and cost, which it does do.
 
 ---
 

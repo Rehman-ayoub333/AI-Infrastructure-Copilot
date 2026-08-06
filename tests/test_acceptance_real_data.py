@@ -20,6 +20,7 @@ from copilot.config import get_settings
 from copilot.detect.pipeline import DetectorPipeline
 from copilot.models import Anomaly, AnomalyClass
 from copilot.replay.adapters.minibatch import MiniBatchAdapter
+from copilot.store import Store
 
 SETTINGS = get_settings()
 
@@ -138,3 +139,84 @@ class TestPipelineHygiene:
         second = [(a.suspect_rank, a.onset_ts, a.score) for a in detect("job_1")]
 
         assert first == second
+
+
+class TestToolAgreesWithDetector:
+    """The agent's `get_worker_baseline` tool must never contradict the detector.
+
+    This is pinned across all four acceptance cases because a disagreement here
+    is not cosmetic. MEASURED on a live model run: the tool compared RUN-WIDE
+    divergence to the baseline -- the delta half of D-22 without persistence --
+    and reported job_1 ranks 1 and 2 as "changed from their own baseline" when
+    the detector correctly ignores both. The model reasoned soundly from that
+    bad number and concluded `hardware_heterogeneity` instead of
+    `silent_straggler` on the demo's hero case. See AI_AGENT_DESIGN section 11.
+    """
+
+    @staticmethod
+    def _registry(job: str):
+        from copilot.agent.tools import ToolRegistry
+
+        store = Store(":memory:")
+        store.insert_samples(list(MiniBatchAdapter(SETTINGS.minibatch_dir, job).iter_samples()))
+        return store, ToolRegistry(store, job, settings=SETTINGS)
+
+    @pytest.mark.parametrize("job", ["job_1", "job_2", "job_3", "job_4"])
+    def test_tool_verdict_matches_detector_for_every_worker(self, job: str) -> None:
+        """For every worker in every job: the tool's `changed_from_own_baseline`
+        must equal whether the detector emitted a SILENT anomaly."""
+        detector_silent = {
+            a.suspect_rank for a in detect(job) if a.anomaly_class == AnomalyClass.SILENT
+        }
+        store, registry = self._registry(job)
+        try:
+            for rank in range(10):
+                result = registry.execute("get_worker_baseline", {"rank": rank})
+                if not result["ok"]:
+                    continue
+                tool_says = result["data"]["changed_from_own_baseline"]
+                detector_says = rank in detector_silent
+                assert tool_says == detector_says, (
+                    f"{job} rank {rank}: tool says changed={tool_says}, "
+                    f"detector says {detector_says} -- they must not disagree"
+                )
+        finally:
+            store.close()
+
+    def test_hero_case_reports_changed(self) -> None:
+        """job_1 worker 0 -- the case the bug got wrong."""
+        store, registry = self._registry("job_1")
+        try:
+            data = registry.execute("get_worker_baseline", {"rank": 0})["data"]
+            assert data["changed_from_own_baseline"] is True
+            assert data["longest_consecutive_run_windows"] >= (
+                SETTINGS.straggler_persistence_windows
+            )
+            assert "CHANGED" in data["interpretation"]
+        finally:
+            store.close()
+
+    def test_job_1_rank_1_reports_not_a_detection(self) -> None:
+        """The specific worker the old tool mislabelled. Its excursion is real
+        but not sustained, which is exactly what persistence exists to reject."""
+        store, registry = self._registry("job_1")
+        try:
+            data = registry.execute("get_worker_baseline", {"rank": 1})["data"]
+            assert data["changed_from_own_baseline"] is False
+            assert data["longest_consecutive_run_windows"] < (
+                SETTINGS.straggler_persistence_windows
+            )
+            assert "NOT a detection" in data["interpretation"]
+        finally:
+            store.close()
+
+    def test_job_2_stable_slow_worker_reports_not_a_detection(self) -> None:
+        """job_2 worker 5 sits ~8.5% above the cohort for the whole run. The
+        tool must call it not-degrading, same as the detector does."""
+        store, registry = self._registry("job_2")
+        try:
+            data = registry.execute("get_worker_baseline", {"rank": 5})["data"]
+            assert data["changed_from_own_baseline"] is False
+            assert "NOT a detection" in data["interpretation"]
+        finally:
+            store.close()

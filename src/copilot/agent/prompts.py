@@ -188,7 +188,16 @@ SUBMIT_DIAGNOSIS_TOOL = {
             "alternatives_considered": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "Hypotheses you ruled out, and why. Must not be empty.",
+                # `required` alone does NOT get you a non-empty array -- measured:
+                # a live run satisfied the schema with [] while the description
+                # said "must not be empty". minItems is the machine-readable half
+                # of that sentence; diagnose.py asks once more if it still arrives
+                # empty.
+                "minItems": 1,
+                "description": (
+                    "Hypotheses you ruled out, and WHY -- at least one. An answer with "
+                    "no rejected alternatives reads as a guess that got lucky."
+                ),
             },
         },
         "required": [

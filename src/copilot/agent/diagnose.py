@@ -54,7 +54,6 @@ def diagnose(
     settings: Settings | None = None,
     attribution: AttributionContext | None = None,
     client: Any = None,
-    baselines: dict[int, float | None] | None = None,
 ) -> Diagnosis:
     """Diagnose one anomaly. Never raises."""
     s = settings or get_settings()
@@ -69,7 +68,7 @@ def diagnose(
         )
 
     try:
-        return _run_loop(anomaly, store, s, attribution, client, baselines, started)
+        return _run_loop(anomaly, store, s, attribution, client, started)
     except Exception as e:
         log.warning(
             "agent.failed_to_fallback",
@@ -91,11 +90,10 @@ def _run_loop(
     settings: Settings,
     attribution: AttributionContext | None,
     client: Any,
-    baselines: dict[int, float | None] | None,
     started: float,
 ) -> Diagnosis:
     client = client or _client(settings)
-    registry = ToolRegistry(store, anomaly.job_id, baselines or {}, settings)
+    registry = ToolRegistry(store, anomaly.job_id, settings)
 
     tools = [*registry.schemas(), SUBMIT_DIAGNOSIS_TOOL]
     messages: list[dict[str, Any]] = [{"role": "user", "content": anomaly_prompt(anomaly)}]
@@ -168,6 +166,40 @@ def _run_loop(
             diagnosis = _build_diagnosis(
                 anomaly, submit.input, evidence, attribution, settings, forced=False
             )
+
+            if (
+                diagnosis is not None
+                and not diagnosis.alternatives_considered
+                and repairs < MAX_REPAIRS
+            ):
+                # ASK, DON'T REJECT. An empty alternatives list is a thin answer,
+                # not an invalid one -- MEASURED: a live run returned [] despite
+                # `required` and a "must not be empty" description. Treating it as
+                # a validation failure would throw away a CORRECT diagnosis over a
+                # missing field, so we spend one repair turn and then accept
+                # whatever comes back, empty or not.
+                repairs += 1
+                log.info("agent.no_alternatives", anomaly_id=anomaly.anomaly_id)
+                messages.append({"role": "assistant", "content": blocks})
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "tool_result",
+                                "tool_use_id": submit.id,
+                                "content": (
+                                    "alternatives_considered was empty. Name at least one "
+                                    "hypothesis you ruled out and why, then resubmit. Keep "
+                                    "the rest of your diagnosis as it stands."
+                                ),
+                                "is_error": True,
+                            }
+                        ],
+                    }
+                )
+                continue
+
             if diagnosis is not None:
                 log.info(
                     "agent.diagnosed",
@@ -285,10 +317,24 @@ def _evidence_from(step: int, tool: str, query: dict[str, Any], result: dict[str
 def _summarise(tool: str, data: dict[str, Any]) -> str:
     """One short sentence. Long findings are unreadable at 10 metres."""
     if tool == "get_worker_baseline":
+        # These keys must match ToolRegistry._tool_get_worker_baseline. They did
+        # NOT after that tool was rewritten to run the real detector, and the
+        # evidence chain rendered "now None%, delta Nonepp" on the hero case --
+        # on the slide that is supposed to show our reasoning. A demo asset with
+        # None in it is worse than no slide. test_agent.py pins them now.
+        if data.get("baseline_divergence_pct") is None:
+            return f"Rank {data.get('rank')}: {data.get('interpretation')}"
+        verdict = (
+            "CHANGED from its own baseline"
+            if data.get("changed_from_own_baseline")
+            else "no sustained change from its own baseline"
+        )
         return (
             f"Rank {data.get('rank')}: baseline {data.get('baseline_divergence_pct')}%, "
-            f"now {data.get('current_divergence_pct')}%, delta {data.get('delta_pp')}pp "
-            f"-- {data.get('interpretation', 'no baseline established')}."
+            f"peak {data.get('peak_divergence_pct')}%, longest run "
+            f"{data.get('longest_consecutive_run_windows')}/"
+            f"{data.get('persistence_windows_required')} consecutive windows over both "
+            f"gates -- {verdict}."
         )
     if tool == "compare_workers":
         workers = data.get("workers", [])

@@ -126,9 +126,9 @@ Build it once with `python -m copilot.replay.adapters.pai`, then the materialise
 |---|---|---|---|---|---|---|
 | ✅ | T-22 | `agent/tools.py` — 8 tools | ▪▪▪ | 4 h | T-19 | downsampled/rounded results; `provenance`+`caveat` on every Substrate B result; errors return. **Substrate B tools omitted from the schema when attribution is absent** |
 | ✅ | T-23 | `agent/prompts.py` | ▪▪▪ | 3 h | T-22 | all 8 elements; substrate rule **verbatim** and asserted verbatim in tests; prompt adapts when Substrate B is absent |
-| ✅ | T-24 | `agent/diagnose.py` loop | ▪▪▪▪ | 5 h | T-23 | ≥2 calls enforced by ONE push-back; ≤8 calls; evidence populated; temperature 0; **never raises** — 3 exception classes tested |
+| ✅ | T-24 | `agent/diagnose.py` loop | ▪▪▪▪ | 5 h | T-23 | ≥2 calls enforced by ONE push-back; **≤5 calls**; evidence populated; ~~temperature 0~~ **removed on this model — 400**; **never raises** — 3 exception classes tested |
 | ✅ | T-25 | `agent/fallback.py` | ▪▪ | 2 h | T-22 | valid `Diagnosis` for SILENT and LOUD; confidence ≤ 0.6; populated evidence chain; obeys the causation rule (never says "because") |
-| ✅ | T-26 | Tests (mocked client) | ▪▪▪ | 3 h | T-25 | **41 tests**: min calls, push-back bounded to one, repair, every failure→fallback, S2/S3/S4 safety constraints, degradation without Substrate B |
+| ✅ | T-26 | Tests (mocked client) | ▪▪▪ | 3 h | T-25 | **46 tests**: min calls, push-back bounded to one, repair, every failure→fallback, S2/S3/S4 safety constraints, degradation without Substrate B, **tool verdict == detector verdict on all 4 jobs**, evidence renders no `None` |
 
 **PHASE 4 COMPLETE.** On the real `job_1` worker 0 anomaly, both paths produce a valid
 `Diagnosis`: the agent loop with a 3-entry evidence chain built from REAL tool results, and the

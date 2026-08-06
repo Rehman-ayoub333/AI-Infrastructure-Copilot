@@ -28,16 +28,42 @@ cannot render a 50-row dump anyway.
 from __future__ import annotations
 
 import statistics
+from collections import defaultdict
+from dataclasses import dataclass
 from typing import Any
 
 import structlog
 
 from copilot.attribution.context import AttributionBuilder
 from copilot.config import Settings, get_settings
-from copilot.models import TIER_B_CAVEAT, TIER_B_PROVENANCE, Metric
+from copilot.detect.pipeline import DetectorPipeline
+from copilot.models import (
+    TIER_B_CAVEAT,
+    TIER_B_PROVENANCE,
+    Anomaly,
+    AnomalyClass,
+    Metric,
+    TelemetrySample,
+    Window,
+)
 from copilot.store import Store
 
 log = structlog.get_logger(__name__)
+
+
+@dataclass
+class _DetectorView:
+    """What the REAL detector decided about this job, cached per registry.
+
+    Exists so `get_worker_baseline` reports the detector's verdict rather than
+    recomputing its own. Two implementations of one rule will drift, and when
+    they do the model is handed a contradiction it has no way to resolve.
+    """
+
+    baselines: dict[int, float | None]
+    silent: dict[int, Anomaly]
+    series: dict[int, list[tuple[float, float]]]
+
 
 #: Hard cap on series points returned by a timeline tool. 300 points is already
 #: more than a chart renders and more than a model needs to see a trend.
@@ -75,14 +101,18 @@ class ToolRegistry:
         self,
         store: Store,
         job_id: str,
-        baselines: dict[int, float | None] | None = None,
         settings: Settings | None = None,
     ) -> None:
+        # NO `baselines` PARAMETER. There used to be one, injected by the caller
+        # from the live pipeline, and the tool computed its verdict from it --
+        # which is precisely how the tool and the detector came to disagree. The
+        # baselines now come from _DetectorView, i.e. from the detector itself.
+        # Removing the injection point removes the ability to drift.
         self.store = store
         self.job_id = job_id
-        self.baselines = baselines or {}
         self.settings = settings or get_settings()
         self._attribution: AttributionBuilder | None = None
+        self._view: _DetectorView | None = None
         # Ask the OPEN connection, not the filesystem. attribution_ready() opens
         # the database file, which is correct for preflight but was reopening a
         # 4.8M-row file on every registry construction -- once per anomaly in
@@ -109,11 +139,18 @@ class ToolRegistry:
             {
                 "name": "get_worker_baseline",
                 "description": (
-                    "THE DISCRIMINATING TOOL. Returns this worker's OWN baseline "
-                    "divergence, its current divergence, and the delta between them. "
-                    "Answers the question that separates a real straggler from a worker "
-                    "that has always been slower than its peers: did it CHANGE, or was "
-                    "it always like this? Call this early."
+                    "THE DISCRIMINATING TOOL. Answers the question that separates a "
+                    "real straggler from a worker that has simply always been slower "
+                    "than its peers: did it CHANGE, or was it always like this? "
+                    "Call this early.\n\n"
+                    "Returns the worker's OWN baseline divergence, its peak divergence "
+                    "after the baseline period, how many windows cleared both gates, "
+                    "and the LONGEST CONSECUTIVE RUN of such windows. "
+                    "`changed_from_own_baseline` is the detector's own verdict, not a "
+                    "separate opinion -- it is true only when the detector emitted a "
+                    "silent-straggler anomaly for this worker. A worker can exceed the "
+                    "delta gate in several scattered windows and still be false here; "
+                    "that is persistence doing its job, not a contradiction."
                 ),
                 "input_schema": {
                     "type": "object",
@@ -227,48 +264,136 @@ class ToolRegistry:
         )
         return {int(r[0]): float(r[1]) for r in rows}
 
+    def _detector_view(self) -> _DetectorView:
+        """Run the REAL detector over this job and cache what it decided.
+
+        The tool does not compute its own answer. It runs
+        `DetectorPipeline` -- the same object the live path and the benchmark
+        use -- and reports that verdict. Tool and detector therefore cannot
+        disagree, because there is only one of them.
+
+        The previous implementation compared RUN-WIDE median divergence to the
+        baseline. That is the delta half of D-22 with the persistence half
+        missing, and it is not a smaller version of the rule -- it is a
+        different rule that happens to share a threshold. MEASURED on the live
+        run: it reported job_1 ranks 1 and 2 as "changed from their own
+        baseline" when the detector correctly ignores both, and the model
+        reasoned soundly from that bad number to `hardware_heterogeneity`
+        instead of `silent_straggler` on the demo's hero case.
+        """
+        if self._view is not None:
+            return self._view
+
+        samples = self.store.samples_in_window(
+            self.job_id, 0.0, float("inf"), [Metric.ITERATION_TIME_NORM]
+        ).samples
+        pipeline = DetectorPipeline(self.settings)
+        anomalies = pipeline.run(list(samples))
+
+        silent: dict[int, Anomaly] = {
+            a.suspect_rank: a
+            for a in anomalies
+            if a.anomaly_class is AnomalyClass.SILENT and a.suspect_rank is not None
+        }
+
+        # Per-window divergence, from the SAME DivergenceDetector the pipeline
+        # used -- so the series the model sees is the series the decision was
+        # made on.
+        by_window: dict[float, list[TelemetrySample]] = defaultdict(list)
+        for s in samples:
+            by_window[pipeline.window_start(s.ts)].append(s)
+
+        series: dict[int, list[tuple[float, float]]] = defaultdict(list)
+        for start_ts in sorted(by_window):
+            result = pipeline.divergence.measure(
+                Window(
+                    start_ts=start_ts,
+                    end_ts=start_ts + self.settings.window_size_s,
+                    job_id=self.job_id,
+                    samples=by_window[start_ts],
+                )
+            )
+            for r, div in result.divergence_pct.items():
+                series[r].append((start_ts, div))
+
+        self._view = _DetectorView(
+            baselines=pipeline.scorer.baselines(), silent=silent, series=dict(series)
+        )
+        return self._view
+
     def _tool_get_worker_baseline(self, rank: int) -> dict[str, Any]:
-        baseline = self.baselines.get(int(rank))
-        medians = self._rank_medians()
-        if not medians or int(rank) not in medians:
+        rank = int(rank)
+        view = self._detector_view()
+        if rank not in view.series:
             return _err(f"rank {rank} not present in this job")
 
-        cohort = statistics.median(medians.values())
-        current = (medians[int(rank)] - cohort) / cohort * 100.0 if cohort else 0.0
+        baseline = view.baselines.get(rank)
+        windows = view.series[rank]
+        anomaly = view.silent.get(rank)
+        s = self.settings
+
         data: dict[str, Any] = {
-            "rank": int(rank),
-            "current_divergence_pct": round(current, 2),
+            "rank": rank,
             "baseline_divergence_pct": None if baseline is None else round(baseline, 2),
-            "delta_pp": None if baseline is None else round(current - baseline, 2),
-            "delta_threshold_pp": self.settings.straggler_delta_pct,
+            "baseline_windows": s.straggler_baseline_windows,
+            "delta_threshold_pp": s.straggler_delta_pct,
+            "persistence_windows_required": s.straggler_persistence_windows,
+            "n_windows": len(windows),
         }
+
         if baseline is None:
-            data["note"] = "baseline not established (job shorter than the baseline window)"
+            data["changed_from_own_baseline"] = False
+            data["interpretation"] = (
+                "baseline not established (job shorter than the baseline window) -- "
+                "no verdict is possible"
+            )
             return _ok("A", data)
 
-        # This is a RUN-WIDE level comparison, and it is only half the rule.
-        # The detector also requires the delta to hold for
-        # straggler_persistence_windows CONSECUTIVE windows.
-        #
-        # MEASURED on a live run: this tool previously reported "changed from
-        # its own baseline" for job_1 ranks 1 AND 2 -- both of which the
-        # detector correctly ignored, because neither sustained it. The model
-        # was being handed a verdict that contradicted the detector's, and it
-        # went and checked two extra workers on the strength of it.
-        over_delta = current - baseline > self.settings.straggler_delta_pct
-        data["exceeds_delta_threshold"] = over_delta
-        data["persistence_windows_required"] = self.settings.straggler_persistence_windows
-        data["interpretation"] = (
-            (
-                "run-wide delta exceeds the trigger. This is NOT by itself a detection: "
-                "the detector also requires the delta to hold for "
-                f"{self.settings.straggler_persistence_windows} consecutive windows. Many "
-                "healthy workers cross this line briefly. Check the anomaly you were given "
-                "for which workers actually sustained it."
-            )
-            if over_delta
-            else "stable relative to its own baseline -- slow, perhaps, but not degrading"
+        # Per-window, not run-wide. Both gates, exactly as M-06 applies them.
+        post = windows[s.straggler_baseline_windows :]
+        qualifying = [
+            (ts, div)
+            for ts, div in post
+            if div - baseline > s.straggler_delta_pct and div > s.straggler_min_divergence_pct
+        ]
+        longest = run = 0
+        for _, div in post:
+            over = div - baseline > s.straggler_delta_pct and div > s.straggler_min_divergence_pct
+            run = run + 1 if over else 0
+            longest = max(longest, run)
+
+        changed = rank in view.silent
+        data.update(
+            {
+                "windows_over_both_gates": len(qualifying),
+                "longest_consecutive_run_windows": longest,
+                "peak_divergence_pct": round(max((d for _, d in post), default=0.0), 2),
+                "changed_from_own_baseline": changed,
+            }
         )
+
+        if changed and anomaly is not None:
+            data["onset_ts"] = anomaly.onset_ts
+            data["delta_pp_at_onset"] = anomaly.context.get("delta_pp")
+            data["interpretation"] = (
+                f"CHANGED. Sustained {longest} consecutive windows over both gates "
+                f"(needs {s.straggler_persistence_windows}); the detector emitted a SILENT "
+                f"straggler for this worker with onset t={anomaly.onset_ts:.0f}s."
+            )
+        elif longest > 0:
+            data["interpretation"] = (
+                f"NOT a detection. This worker crosses the delta gate in "
+                f"{len(qualifying)} window(s), but its longest CONSECUTIVE run is "
+                f"{longest}, short of the {s.straggler_persistence_windows} required. "
+                "Brief excursions are normal in healthy workers -- persistence is what "
+                "separates a straggler from noise. The detector did not flag it."
+            )
+        else:
+            data["interpretation"] = (
+                "NOT a detection. This worker never exceeds its own baseline by "
+                f"{s.straggler_delta_pct}pp in any window. It may be slower than its "
+                "peers, but it is not degrading, and that distinction is the point."
+            )
         return _ok("A", data)
 
     def _tool_compare_workers(self) -> dict[str, Any]:

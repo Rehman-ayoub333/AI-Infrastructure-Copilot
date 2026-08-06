@@ -79,6 +79,7 @@ ignore = [
 "src/copilot/replay/cli.py" = ["T20"]   # prints the Milestone A timeline
 "src/copilot/demo.py" = ["T20"]
 "src/copilot/bench/report.py" = ["T20"]
+"src/copilot/bench/harness.py" = ["T20"]   # prints the output path
 
 # ---------------------------------------------------------------- mypy
 

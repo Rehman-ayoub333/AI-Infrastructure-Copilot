@@ -1,38 +1,79 @@
 /**
- * The number judges repeat to each other afterwards.
+ * The number they repeat to each other afterwards.
  *
- * TODO F-18: implement.
+ * ══════════════════════════════════════════════════════════════════════════
+ * IT READS IN GPU-HOURS, NOT DOLLARS.
+ * ══════════════════════════════════════════════════════════════════════════
+ * No GPU-hour price for this hardware is cited anywhere in the project, and
+ * wasted GPU-hours are measured directly from the trace while a price is not in
+ * the trace at all. The dollar row renders ONLY when the operator configured a
+ * price together with its source — never a console-side default.
+ *
+ * `estimated` MUST be visible. Hiding it is a contract violation (FT-11): every
+ * dollar figure is estimated by construction, and anything derived from the
+ * assumed checkpoint interval is too.
+ *
+ * Subscribes to `cost` alone. It must NOT re-render on telemetry — that is what
+ * keeping SAMPLE out of the store buys, and it is the thing to verify in the
+ * profiler before the demo rather than after it fails.
  */
 
-import type { CostImpact } from "../types";
+import { Panel } from "./Panel";
+import { Badge } from "./ui/badge";
+import { gpuHours, percent, usd } from "@/lib/format";
+import { useCountUp } from "@/hooks/useCountUp";
+import { selectors, useStore } from "@/store";
 
-export interface CostMeterProps {
-  cost: CostImpact | null;
-}
+export function CostMeter() {
+  const cost = useStore(selectors.cost);
+  const elapsedWaste = useCountUp(cost?.elapsed_waste_gpu_hours ?? 0);
 
-/**
- * Implementation notes:
- *
- * - `hero` (56px) Geist Mono, weight 600, `critical` red, tabular numerals.
- *   Nothing else in the app uses `hero`. That exclusivity is what makes it read
- *   as the headline rather than as one metric among several.
- * - Act 0: "$0.00" in fg-tertiary. Present but unlit — so the transition to red
- *   is a change of state, not an element appearing.
- * - Act 3: useCountUp from 0 to burn_rate over 800ms, then track live.
- * - Odometer digit transitions: each digit slides vertically when it changes,
- *   rather than the whole string re-rendering. Diegetic — it makes the meter
- *   read as a running instrument, not a React state update.
- * - Beneath, in fg-secondary `body`:
- *     elapsed:   $468.60 wasted since onset
- *     projected: $9,372.00 if undetected until next checkpoint
- * - If `cost.estimated === true`, tag the projected figure with a small
- *   `ESTIMATED` chip. NON-NEGOTIABLE. Being visibly careful about which numbers
- *   are measured earns more credit with an infrastructure audience than a
- *   bigger number does — and one of them will ask.
- * - Do NOT abbreviate ($0.3k, $312). The precision is part of why it reads as
- *   measured rather than guessed.
- * - Must not re-render on telemetry samples. Narrow selector.
- */
-export function CostMeter(_props: CostMeterProps) {
-  throw new Error("F-18");
+  return (
+    <Panel
+      label="Wasted capacity"
+      meta={cost ? `${cost.gpu_count} GPUs · whole cohort` : null}
+      className="min-h-[132px]"
+    >
+      {cost === null ? (
+        <div className="font-mono text-[56px] leading-[60px] tabular-nums text-fg-tertiary">
+          0.00
+        </div>
+      ) : (
+        <div className="flex h-full flex-col justify-between">
+          <div>
+            <div className="font-mono text-[56px] leading-[60px] tabular-nums text-critical">
+              {elapsedWaste.toFixed(2)}
+            </div>
+            <div className="-mt-1 font-mono text-[13px] text-fg-secondary">
+              GPU-hours wasted · {gpuHours(cost.burn_rate_gpu_hours_per_min * 60)}/h burn
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[12px] text-fg-secondary">
+            <span>{percent(cost.degradation_factor)} degraded</span>
+            <span>
+              +{cost.projected_waste_gpu_hours.toFixed(2)} by next checkpoint
+            </span>
+            {/* MANDATORY. Never hidden, never de-emphasised. */}
+            {cost.estimated ? <Badge tone="warn">estimated</Badge> : null}
+          </div>
+
+          {/* Only with a cited price. The source rides alongside so the number
+              can never appear without its provenance. */}
+          {cost.burn_rate_usd_per_min !== null && cost.elapsed_waste_usd !== null ? (
+            <div className="font-mono text-[13px] text-fg-secondary">
+              {usd(cost.elapsed_waste_usd)}
+              {cost.price_source ? (
+                <span className="ml-2 text-fg-tertiary">@ {cost.price_source}</span>
+              ) : null}
+            </div>
+          ) : (
+            <div className="text-[12px] leading-[16px] text-fg-tertiary">
+              No GPU-hour price is cited for this hardware, so none is invented. Apply your own.
+            </div>
+          )}
+        </div>
+      )}
+    </Panel>
+  );
 }

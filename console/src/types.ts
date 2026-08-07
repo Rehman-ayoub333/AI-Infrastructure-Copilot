@@ -110,6 +110,12 @@ export interface PhaseEvent {
   /** 0..1. Zero when the phase has no window count (diagnosing, reporting). */
   progress: number;
   label: string;
+  /**
+   * Per-worker baseline divergence, percent, keyed by rank as a STRING.
+   * Present ONLY on the baseline->detecting transition. Feeds BaselinePanel.
+   * Workers that never established a baseline are absent, not zero.
+   */
+  baselines?: Record<string, number>;
 }
 
 export interface RemediationStep {
@@ -131,4 +137,56 @@ export interface Runbook {
   /** Same unit as CostImpact -- see the note there on why this is not dollars. */
   estimated_savings_gpu_hours: number;
   estimated_savings_usd: number | null;
+}
+
+/**
+ * `ground_truth` payload. Mirrors RunOrchestrator._ground_truth.
+ *
+ * `derived` and `derivation_method` are NOT decoration. This dataset has no
+ * hand-annotated incidents; every label is derived by a stated method. A
+ * ground-truth badge that did not say so would be the exact overclaim the rest
+ * of the project avoids.
+ */
+export interface GroundTruth {
+  job_id: string;
+  matched: boolean;
+  incident_id?: string;
+  onset_ts?: number;
+  detected_ts?: number;
+  time_to_detect_s?: number;
+  culprit_rank?: number | null;
+  culprit_correct?: boolean;
+  derived?: boolean;
+  derivation_method?: string;
+}
+
+/** `scenario_start` payload. */
+export interface ScenarioStart {
+  run_id: string;
+  job_id: string;
+  gpu_count: number;
+  duration_s: number;
+  start_ts: number;
+  speed: number;
+  seed: number;
+  /** "live" | "recorded" | ... — shown, never branched on. */
+  diagnosis_source: string;
+  baseline_windows: number;
+}
+
+/** One node inside a batched `sample` payload. */
+export interface SampleNode {
+  node_id: string;
+  rank: number;
+  value: number;
+  status: "nominal" | "warn" | "critical" | "confirmed";
+}
+
+/** `sample` payload — batched per ~100ms tick. NEVER enters the store. */
+export interface SampleBatch {
+  tick_ts: number;
+  cohort_median: number;
+  suspect_rank: number | null;
+  suspect_value: number | null;
+  nodes: SampleNode[];
 }

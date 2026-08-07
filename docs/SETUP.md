@@ -103,12 +103,10 @@ deadline for the reason below.
 - Nothing is deployed. There is no public origin for a malicious page to attack
   from during normal use.
 
-**Note:** `npm run build` does not currently pass — `console/src/` is still
-scaffolding from repo init (`lib/format.ts`, `lib/utils.ts`, `store.ts` and
-`App` are unimplemented stubs, so `tsc` reports TS6133/TS2786). That is the
-console phase not being started yet, not a regression, and it is tracked by the
-console tasks in `IMPLEMENTATION_ROADMAP.md`. Re-check the audit decision above
-once the console actually builds.
+**Note:** `npm run build` passes as of F-01..F-09. It previously failed on
+unimplemented scaffolding from repo init; that was the console phase not being
+started, not a regression. Fonts are inlined into `dist/` by Fontsource — no
+CDN, no Google Fonts, no runtime fetch.
 
 **If you are evaluating this repo:** this is a judgement call, not an oversight.
 Upgrade with `npm audit fix --force` and re-run `npm run build` if you would

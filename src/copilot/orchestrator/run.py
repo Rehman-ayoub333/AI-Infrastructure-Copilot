@@ -256,8 +256,20 @@ class RunOrchestrator:
                     )
                     if windows_done == baseline_windows:
                         self.phase = RunPhase.DETECTING
+                        # THE BASELINES SHIP WITH THE TRANSITION. BaselinePanel
+                        # is never-cut: it renders each worker's own baseline
+                        # beside its current divergence, including the workers
+                        # we did NOT flag, and those rows are the whole point --
+                        # job_2 worker 5 sitting at +9% baseline and +8% now is
+                        # how the audience SEES why we stay silent (D-22).
+                        # Without this payload that insight has to be explained
+                        # in words instead of pointed at.
                         yield self._phase_envelope(
-                            RunPhase.DETECTING, window.end_ts, windows_done, baseline_windows
+                            RunPhase.DETECTING,
+                            window.end_ts,
+                            windows_done,
+                            baseline_windows,
+                            baselines=pipeline.scorer.baselines(),
                         )
                         bound.info("baseline.complete", baselines=pipeline.scorer.baselines())
                     continue
@@ -456,22 +468,32 @@ class RunOrchestrator:
             },
         )
 
-    def _phase_envelope(self, phase: RunPhase, ts: float, done: int, required: int) -> Envelope:
-        return self._envelope(
-            EventType.PHASE,
-            ts,
-            {
-                "phase": phase.value,
-                "windows_done": done,
-                "windows_required": required,
-                "progress": 0.0 if not required else min(1.0, done / required),
-                "label": (
-                    f"ESTABLISHING BASELINE - {done}/{required}"
-                    if phase is RunPhase.BASELINE
-                    else phase.value.upper()
-                ),
-            },
-        )
+    def _phase_envelope(
+        self,
+        phase: RunPhase,
+        ts: float,
+        done: int,
+        required: int,
+        baselines: dict[int, float | None] | None = None,
+    ) -> Envelope:
+        payload: dict[str, Any] = {
+            "phase": phase.value,
+            "windows_done": done,
+            "windows_required": required,
+            "progress": 0.0 if not required else min(1.0, done / required),
+            "label": (
+                f"ESTABLISHING BASELINE - {done}/{required}"
+                if phase is RunPhase.BASELINE
+                else phase.value.upper()
+            ),
+        }
+        if baselines is not None:
+            # Only the workers that actually established one. A worker with no
+            # baseline is not rendered as 0.0 -- that would read as "normal".
+            payload["baselines"] = {
+                str(rank): round(value, 2) for rank, value in baselines.items() if value is not None
+            }
+        return self._envelope(EventType.PHASE, ts, payload)
 
     def _ground_truth(self, job_id: str, anomaly: Anomaly) -> dict[str, Any]:
         """The derived label for this job, with its provenance attached.

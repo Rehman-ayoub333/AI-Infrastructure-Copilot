@@ -1,34 +1,69 @@
 /**
- * Top strip. Dense, mono, never the focus.
+ * Job · phase · connection · job picker.
  *
- * TODO F-22: implement.
+ * ══════════════════════════════════════════════════════════════════════════
+ * THE CONNECTION DOT IS GREY. NEVER GREEN.
+ * ══════════════════════════════════════════════════════════════════════════
+ * `confirmed` emerald appears exactly once per session, at ground truth. A
+ * green "connected" dot spends that colour in the first second on the least
+ * interesting fact on screen, and by the time the reveal lands the eye has
+ * been ignoring green for four minutes. Connected is NOMINAL, and nominal is
+ * unlit — which is the same rule that makes a healthy worker grey.
+ *
+ * Disconnected is the exception, so disconnected is the one that lights up.
+ *
+ * This bar must not become the visual focus. It is furniture.
  */
 
-export interface StatusBarProps {
-  jobId: string | null;
-  step: number | null;
-  elapsedS: number;
-  scenarioName: string | null;
-  gpuCount: number | null;
-  connection: "connecting" | "open" | "closed";
-}
+import { JobPicker } from "./JobPicker";
+import { cn } from "@/lib/utils";
+import { selectors, useStore } from "@/store";
 
-/**
- * Layout, left to right:
- *
- *   AI INFRASTRUCTURE COPILOT | job-001 · step 41,200 · t+0510s · 64 GPU
- *                                        [ScenarioPicker]  ● connected
- *
- * - Product name in `label`, uppercase, tracking-wide, fg-secondary. Small.
- *   The console is the product; the wordmark should not compete with it.
- * - Job metadata in mono `body`, fg-tertiary, separated by middots.
- * - Connection dot: `nominal` when open. NOT green — green is reserved for the
- *   Act 5 ground-truth match and nothing else. A green "connected" dot would
- *   spend the emerald four minutes early and blunt the payoff.
- * - `warn` amber while reconnecting. Never blank the console on disconnect;
- *   hold the last frame.
- * - 56px tall, hairline bottom border.
- */
-export function StatusBar(_props: StatusBarProps) {
-  throw new Error("F-22");
+export function StatusBar({
+  job,
+  onJobChange,
+}: {
+  job: string;
+  onJobChange: (job: string) => void;
+}) {
+  const connection = useStore(selectors.connection);
+  const phase = useStore(selectors.phase);
+  const run = useStore((s) => s.run);
+  const error = useStore((s) => s.error);
+
+  return (
+    <header className="flex h-[56px] shrink-0 items-center gap-4 rounded-[8px] border border-hairline bg-panel px-3">
+      <span className="text-[13px] font-medium tracking-wide text-fg uppercase">
+        Infra Copilot
+      </span>
+
+      <JobPicker value={job} onChange={onJobChange} />
+
+      {/* Baseline progress lives here as well as in its own panel: the
+          presenter narrates this phase, and a number that only exists in one
+          corner is a number nobody sees from ten metres. */}
+      {phase ? (
+        <span className="font-mono text-[12px] text-fg-secondary">{phase.label}</span>
+      ) : null}
+
+      {run ? (
+        <span className="font-mono text-[12px] text-fg-tertiary">
+          {run.gpu_count} workers · {run.speed}x
+        </span>
+      ) : null}
+
+      {error ? <span className="font-mono text-[12px] text-warn">{error}</span> : null}
+
+      <div className="ml-auto flex items-center gap-1.5" title={`stream ${connection}`}>
+        <span
+          className={cn(
+            "size-1.5 rounded-full",
+            // GREY when healthy. Amber only when something is actually wrong.
+            connection === "open" ? "bg-nominal" : "bg-warn",
+          )}
+        />
+        <span className="font-mono text-[11px] text-fg-tertiary">{connection}</span>
+      </div>
+    </header>
+  );
 }

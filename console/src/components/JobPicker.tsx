@@ -1,37 +1,50 @@
 /**
- * JobPicker — choose which real job to replay.
+ * Job selector. The control job is FIRST.
  *
- * Canonical name. Supersedes ScenarioPicker.tsx (tombstone): we replay real
- * jobs from the dataset, not synthetic scenarios. Synthetic scenarios were cut
- * (FEATURES.md "Removed in the data-analysis pass").
- *
- * TODO F-05: implement.
+ * Being able to open on a healthy job and show the console sitting quietly is a
+ * real answer to "what is your false positive rate?", and it costs nothing to
+ * offer. The backend orders the list; this renders it in the order given rather
+ * than sorting, so the decision lives in one place.
  */
 
-export interface JobPickerProps {
-  jobs: { id: string; label: string; note: string }[];
-  current: string | null;
-  onSelect: (jobId: string) => void;
-  disabled?: boolean;
-}
+import { useEffect, useState } from "react";
+import { Button } from "./ui/button";
+import { getJobs, type JobSummary } from "@/api";
 
-/**
- * Implementation notes:
- *
- * - Lives in StatusBar. Small, mono, fg-tertiary. Must NOT look like a toy --
- *   a playful control undercuts the "production tooling" framing instantly.
- * - Keyboard: keys 1-4 select. You may need to drive this one-handed while
- *   talking; hunting for a dropdown on stage looks exactly as bad as it sounds.
- * - Disable during a run; re-enable on scenario_end.
- * - ORDER: job_2 FIRST. Being able to show the console sitting silent on the
- *   control job is a real answer to "what's your false positive rate?" and it
- *   costs nothing to offer.
- *
- *     job_2  "control -- no straggler"      <- first
- *     job_1  "silent + loud straggler"      <- the demo
- *     job_3  "multiple stragglers"
- *     job_4  "multiple, fluctuating"
- */
-export function JobPicker(_props: JobPickerProps) {
-  throw new Error("F-05");
+export function JobPicker({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (job: string) => void;
+}) {
+  const [jobs, setJobs] = useState<JobSummary[]>([]);
+
+  useEffect(() => {
+    getJobs()
+      .then(setJobs)
+      .catch(() => {
+        // The API may not be up yet. The picker is not load-bearing for the
+        // stream itself, so a failure here must not blank the console.
+        setJobs([]);
+      });
+  }, []);
+
+  if (jobs.length === 0) return null;
+
+  return (
+    <div className="flex items-center gap-1.5">
+      {jobs.map((job) => (
+        <Button
+          key={job.job_id}
+          variant={job.job_id === value ? "selected" : "default"}
+          onClick={() => onChange(job.job_id)}
+          title={job.note}
+        >
+          {job.job_id}
+          {job.is_control ? <span className="text-fg-tertiary">control</span> : null}
+        </Button>
+      ))}
+    </div>
+  );
 }

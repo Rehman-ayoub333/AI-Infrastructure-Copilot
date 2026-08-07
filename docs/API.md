@@ -122,6 +122,24 @@ explanation of the single most counter-intuitive thing the detector does.
 `windows_required` is `0` for phases with no window count (`diagnosing`,
 `reporting`); `progress` is then `0.0`. Do not divide by it.
 
+**On the `baseline` → `detecting` transition only**, the payload also carries
+`baselines` — each worker's own baseline divergence, keyed by rank as a string:
+
+```json
+{ "phase": "detecting", "windows_done": 5, "windows_required": 5,
+  "progress": 1.0, "label": "DETECTING",
+  "baselines": {"0": 5.64, "1": 4.34, "5": 8.6, "...": 0} }
+```
+
+This feeds `BaselinePanel`, which is **never-cut**. It renders every worker's
+baseline beside its current divergence — *including the workers we did not
+flag*, because those rows are the point: job_2 worker 5 sitting at +8.6%
+baseline and +8% now is how the audience **sees** why we stay silent. Without
+this payload, D-22 has to be explained in words instead of pointed at.
+
+Workers that never established a baseline are **absent from the map**, not zero
+— rendering a missing baseline as `0.0` would read as "normal".
+
 ### `sample` — **batched**
 
 Never one envelope per sample. The backend aggregates per tick. Target ≤ 20 messages/sec

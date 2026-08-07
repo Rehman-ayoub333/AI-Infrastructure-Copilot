@@ -1,40 +1,68 @@
 /**
- * Act 5. The payoff.
+ * Act 5. THE ONLY EMERALD IN THE ENTIRE SESSION.
  *
- * The first and ONLY emerald in the entire session. A colour the judges have
- * not seen for four minutes lands like a cymbal. Spend it once, here.
+ * `confirmed` green is used nowhere else — not for healthy workers, not for the
+ * connection dot, not for a success toast. A colour a judge has not seen for
+ * four minutes lands like a cymbal. Spend it once, here, and hold on it.
  *
- * TODO F-21: implement.
+ * A MISMATCH IS NEVER HIDDEN. If the derived label disagrees with the agent,
+ * this renders in `warn` and says so. A confirmation badge that can only ever
+ * confirm is worth nothing as evidence, and the one thing worse than being
+ * wrong on stage is being caught hiding it.
+ *
+ * The label's provenance rides along: this dataset has no hand-annotated
+ * incidents, every label is DERIVED by a stated method, and presenting a
+ * derived label as authored would be the overclaim the whole project avoids.
  */
 
-import type { GroundTruth } from "../store";
+import { motion } from "motion/react";
+import { Badge } from "./ui/badge";
+import { cn } from "@/lib/utils";
+import { motion as tokens } from "@/design/tokens";
+import { duration } from "@/lib/format";
+import { selectors, useStore } from "@/store";
 
-export interface GroundTruthBadgeProps {
-  groundTruth: GroundTruth | null;
-}
+export function GroundTruthBadge() {
+  const groundTruth = useStore(selectors.groundTruth);
+  if (groundTruth === null) return null;
 
-/**
- * Implementation notes:
- *
- * - Renders nothing before Act 5. Not hidden-with-opacity — absent.
- * - Content:
- *
- *     GROUND TRUTH  nic_degradation @ gpu-0031     MATCH
- *     detected in 90s
- *
- * - `confirmed` emerald border and text. Everything else on screen stays as it
- *   was — do not recolour the app in celebration. The contrast against four
- *   minutes of grey and red IS the effect.
- * - Entrance at --duration-beat (900ms), expo-out, opacity + 8px translateY.
- *   Slower than every other transition in the app, deliberately. It should feel
- *   like an arrival, and the presenter should be able to stop talking over it.
- * - Simultaneously, the FleetGrid's suspect cell ring goes emerald. That visual
- *   rhyme — the thing that lit up first is the thing confirmed correct — is the
- *   closing argument, made without words.
- * - On MISMATCH: render in `warn`, say so plainly, show what the truth was.
- *   Do not hide a miss. If it happens live, an honest miss handled calmly is
- *   survivable; a hidden one discovered by a judge is not.
- */
-export function GroundTruthBadge(_props: GroundTruthBadgeProps) {
-  throw new Error("F-21");
+  const match = groundTruth.matched && groundTruth.culprit_correct !== false;
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, transform: "translateY(8px)" }}
+      animate={{ opacity: 1, transform: "translateY(0px)" }}
+      transition={{ duration: tokens.beat, ease: tokens.easeExpoOut as unknown as number[] }}
+      className={cn(
+        "flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[8px] border px-3 py-2",
+        match ? "border-confirmed bg-confirmed/10" : "border-warn bg-warn/10",
+      )}
+    >
+      <span
+        className={cn(
+          "font-mono text-[13px] font-medium tracking-wide uppercase",
+          match ? "text-confirmed" : "text-warn",
+        )}
+      >
+        {match ? "ground truth · match" : "ground truth · mismatch"}
+      </span>
+
+      {groundTruth.incident_id ? (
+        <span className="font-mono text-[12px] text-fg-secondary">{groundTruth.incident_id}</span>
+      ) : null}
+
+      {groundTruth.time_to_detect_s !== undefined ? (
+        <span className="font-mono text-[12px] text-fg-secondary">
+          detected in {duration(groundTruth.time_to_detect_s)}
+        </span>
+      ) : null}
+
+      {/* Not decoration. The label is derived, and it says so. */}
+      {groundTruth.derived ? (
+        <Badge tone="neutral" title={groundTruth.derivation_method}>
+          derived label
+        </Badge>
+      ) : null}
+    </motion.div>
+  );
 }

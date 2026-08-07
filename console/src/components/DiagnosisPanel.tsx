@@ -1,34 +1,113 @@
 /**
- * The verdict.
+ * The verdict, its confidence, and the chain that produced it.
  *
- * TODO F-14: implement.
+ * The panel BORDER carries the agent's state: hairline while idle, `agent` cyan
+ * while reasoning. That is the panel telling you a machine is working, without
+ * a spinner and without a word of copy.
+ *
+ * ══════════════════════════════════════════════════════════════════════════
+ * `used_fallback` MUST BE VISIBLE. Hiding it is a contract violation.
+ * ══════════════════════════════════════════════════════════════════════════
+ * A fallback diagnosis is a deterministic RULE-BASED template, not model
+ * reasoning. Rendering one silently while the narration says "the agent worked
+ * this out" would be the one lie this project cannot afford — and it is
+ * precisely the claim a judge would test by pulling the network cable.
  */
 
-import type { Diagnosis } from "../types";
+import { Panel } from "./Panel";
+import { Badge } from "./ui/badge";
+import { ConfidenceArc } from "./ConfidenceArc";
+import { EvidenceChain } from "./EvidenceChain";
+import { ACT, actAccent, semantic } from "@/design/tokens";
+import { deviceLabel, faultLabel } from "@/lib/format";
+import { useAct } from "@/hooks/useAct";
+import { selectors, useStore } from "@/store";
 
-export interface DiagnosisPanelProps {
-  diagnosis: Diagnosis | null;
-  /** True while the agent is mid-loop — border goes `agent` cyan. */
-  reasoning: boolean;
-}
+export function DiagnosisPanel() {
+  const act = useAct();
+  const diagnosis = useStore(selectors.diagnosis);
+  const evidence = useStore(selectors.evidence);
+  const source = useStore(selectors.diagnosisSource);
 
-/**
- * Implementation notes:
- *
- * - Act 0/1: dim `MONITORING` state. Do not render an empty box; render a
- *   deliberate resting state, in fg-tertiary.
- * - Act 2: panel border transitions to `agent` cyan and stays there while
- *   evidence streams. Delegate the evidence rendering to <EvidenceChain>;
- *   this component owns the verdict only.
- * - Act 3+: fault class in `metric` size, culprit device in mono beside it,
- *   ConfidenceArc to the right, explanation in `body-lg` below.
- * - `used_fallback === true` must be VISIBLE — a small `OFFLINE` chip. Hiding
- *   it would be dishonest, and a judge who spots it hidden will discount
- *   everything else on screen.
- * - Render `alternatives_considered` beneath, in fg-secondary, prefixed "ruled
- *   out:". Judges consistently find ruled-out hypotheses more persuasive than
- *   the conclusion itself — it is the clearest evidence of actual reasoning.
- */
-export function DiagnosisPanel(_props: DiagnosisPanelProps) {
-  throw new Error("F-14");
+  // Cyan from the moment evidence exists until the run moves on. The border is
+  // the state; there is no spinner anywhere in this console.
+  const reasoning = act === ACT.REASONING;
+  const accent = reasoning ? semantic.agent : act >= ACT.IMPACT ? actAccent[act] : undefined;
+
+  return (
+    <Panel
+      label="Diagnosis"
+      accent={accent}
+      meta={
+        source ? (
+          <span className="flex items-center gap-1.5">
+            {/* STATED, NOT HIDDEN. "recorded" means a real model run captured
+                earlier -- see demo/RECORDED_RUN.md. The deck says so out loud;
+                this is the same honesty in the UI. */}
+            <Badge tone="neutral">{source}</Badge>
+          </span>
+        ) : null
+      }
+      className="min-h-0 flex-1"
+      bodyClassName="flex min-h-0 flex-col"
+    >
+      {diagnosis === null ? (
+        <div className="flex flex-1 items-center font-mono text-[12px] text-fg-tertiary">
+          {reasoning ? "reasoning…" : "monitoring"}
+        </div>
+      ) : (
+        <>
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[22px] leading-[28px] font-medium text-fg">
+                  {faultLabel(diagnosis.fault_class)}
+                </span>
+                {diagnosis.used_fallback ? (
+                  <Badge tone="warn" title="rule-based fallback, not model reasoning">
+                    fallback
+                  </Badge>
+                ) : null}
+              </div>
+              <div className="mt-0.5 font-mono text-[12px] text-fg-secondary">
+                {deviceLabel(diagnosis.culprit_rank, diagnosis.culprit_node)}
+              </div>
+            </div>
+            <ConfidenceArc value={diagnosis.confidence} accent={accent} />
+          </div>
+
+          <p className="mt-2 text-[15px] leading-[24px] text-fg">{diagnosis.explanation}</p>
+
+          {diagnosis.used_fallback ? (
+            <p className="mt-2 border-l-2 border-warn/50 pl-2 text-[13px] leading-[18px] text-warn">
+              Produced by the deterministic fallback, not the model. The evidence below is
+              rule-derived.
+            </p>
+          ) : null}
+
+          {diagnosis.alternatives_considered.length > 0 ? (
+            <div className="mt-3">
+              <h3 className="text-[12px] tracking-wide text-fg-secondary uppercase">
+                Ruled out
+              </h3>
+              <ul className="mt-1 flex flex-col gap-1">
+                {diagnosis.alternatives_considered.map((alt, i) => (
+                  <li key={i} className="text-[13px] leading-[18px] text-fg-secondary">
+                    {alt}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </>
+      )}
+
+      <div className="mt-3 flex min-h-0 flex-1 flex-col border-t border-hairline pt-2">
+        <h3 className="mb-1 shrink-0 text-[12px] tracking-wide text-fg-secondary uppercase">
+          Evidence
+        </h3>
+        <EvidenceChain evidence={evidence} />
+      </div>
+    </Panel>
+  );
 }

@@ -1,30 +1,72 @@
 /**
- * Calibrated confidence, as an arc.
+ * Confidence as an arc, not a bar.
  *
- * TODO F-15: implement.
+ * A bar reads as a progress indicator — "78% done". An arc reads as a gauge,
+ * which is what this is.
+ *
+ * NEVER ROUNDS UP, and never de-emphasises a low number. The measured mean
+ * stated confidence is 0.50 against 60% accuracy (AI_AGENT_DESIGN section 9),
+ * and that CALIBRATION is the strongest claim the agent has. Displaying 0.55 as
+ * "60%" would quietly destroy it. A visibly honest 55% is worth more than a
+ * flattering 60%.
  */
 
-export interface ConfidenceArcProps {
-  /** 0..1 */
-  value: number;
-  size?: number;
-}
+import { semantic } from "@/design/tokens";
+import { confidence as fmt } from "@/lib/format";
 
-/**
- * Implementation notes:
- *
- * - An ARC, not a bar. Bars read as progress ("62% done"); an arc reads as a
- *   gauge ("62% sure"). Small distinction, meaningful on stage.
- * - Inline SVG, stroke-dasharray. Animate the dash offset on mount at
- *   --duration-reveal.
- * - Value in `metric-lg` mono at the centre. 0dp. NEVER round up — a 78 shown
- *   as 80 is a small lie in a project whose entire pitch is measurement.
- * - Below 50%: render in `agent` cyan with a `LOW CONFIDENCE` label rather than
- *   hiding or de-emphasising it. Visible calibration is a feature — it is the
- *   answer to "what if the agent is wrong?", and it is a much stronger answer
- *   than a hidden weakness.
- * - Track arc in `hairline`, value arc in the current act accent.
- */
-export function ConfidenceArc(_props: ConfidenceArcProps) {
-  throw new Error("F-15");
+const SIZE = 76;
+const STROKE = 6;
+const R = (SIZE - STROKE) / 2;
+const CIRC = 2 * Math.PI * R;
+/** Three-quarter arc, opening at the bottom. */
+const SWEEP = 0.75;
+
+export function ConfidenceArc({ value, accent }: { value: number; accent?: string }) {
+  const clamped = Math.max(0, Math.min(1, value));
+  const track = CIRC * SWEEP;
+
+  return (
+    <div className="flex flex-col items-center gap-1">
+      <svg width={SIZE} height={SIZE} viewBox={`0 0 ${SIZE} ${SIZE}`} aria-hidden>
+        <g transform={`rotate(135 ${SIZE / 2} ${SIZE / 2})`}>
+          <circle
+            cx={SIZE / 2}
+            cy={SIZE / 2}
+            r={R}
+            fill="none"
+            stroke={semantic.nominal}
+            strokeWidth={STROKE}
+            strokeDasharray={`${track} ${CIRC}`}
+            strokeLinecap="round"
+            opacity={0.35}
+          />
+          <circle
+            cx={SIZE / 2}
+            cy={SIZE / 2}
+            r={R}
+            fill="none"
+            stroke={accent ?? semantic.agent}
+            strokeWidth={STROKE}
+            strokeDasharray={`${track * clamped} ${CIRC}`}
+            strokeLinecap="round"
+            style={{
+              transition: "stroke-dasharray var(--duration-reveal) var(--ease-expo-out)",
+            }}
+          />
+        </g>
+        <text
+          x="50%"
+          y="52%"
+          textAnchor="middle"
+          dominantBaseline="middle"
+          fill="currentColor"
+          className="fill-fg font-mono tabular-nums"
+          style={{ fontSize: 20 }}
+        >
+          {fmt(clamped)}
+        </text>
+      </svg>
+      <span className="text-[11px] tracking-wide text-fg-tertiary uppercase">confidence</span>
+    </div>
+  );
 }

@@ -89,6 +89,7 @@ class TestStepsAreConcrete:
         and a judge will read it as the system not really knowing."""
         book = build_runbook(diagnosis(fault_class=fault_class), impact, "job_1")
 
+        assert book.steps, f"{fault_class} produced no steps at all"
         for step in book.steps:
             assert step.command, f"{fault_class}: step {step.order} has no command"
             assert "job_1" in step.command or "rank 0" in step.command, (
@@ -101,6 +102,7 @@ class TestStepsAreConcrete:
         'we tell you what to type' claim."""
         book = build_runbook(diagnosis(fault_class=fault_class), impact, "job_1")
 
+        assert book.steps, f"{fault_class} produced no steps at all"
         for step in book.steps:
             assert not GENERIC.search(step.action), f"generic action: {step.action}"
 
@@ -110,6 +112,7 @@ class TestStepsAreConcrete:
         reason on the same screen as the command."""
         book = build_runbook(diagnosis(fault_class=fault_class), impact, "job_1")
 
+        assert book.steps, f"{fault_class} produced no steps at all"
         for step in book.steps:
             assert len(step.rationale) > 40, f"{fault_class}: thin rationale on {step.order}"
 
@@ -166,6 +169,7 @@ class TestSubstrateDiscipline:
     def test_no_node_is_invented_without_attribution(self, impact: CostImpact) -> None:
         book = build_runbook(diagnosis(node=None), impact, "job_1")
 
+        assert book.steps
         for step in book.steps:
             assert "cordon" not in (step.command or "").lower()
             assert "machine None" not in step.action
@@ -203,6 +207,7 @@ class TestRunbookShape:
         because it is indistinguishable from the steps we derived from evidence."""
         book = build_runbook(diagnosis(fault_class=FaultClass.UNKNOWN), impact, "job_1")
 
+        assert book.steps, "even UNKNOWN must gather evidence, not stay silent"
         assert all(s.risk is RiskLevel.LOW for s in book.steps)
         assert not any("restart" in (s.command or "").lower() for s in book.steps)
 

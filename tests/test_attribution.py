@@ -48,13 +48,64 @@ def builder(store: Store) -> AttributionBuilder:
 
 @pytest.fixture(scope="module")
 def busy_worker(store: Store) -> str:
-    """A real worker on a machine with several co-tenants."""
+    """A real worker that ACTUALLY HAS overlapping peers on its machine.
+
+    The original selected on `machine_num_worker > 4` with an unordered LIMIT 1.
+    machine_num_worker is a lifetime average, so the row it happened to return
+    had exactly ONE overlapping co-tenant and ZERO gpu-sharing peers -- which
+    made `test_gpu_sharing_requires_same_machine_and_gpu_name` assert a property
+    of an empty list for the entire life of the file. `all([])` is True.
+
+    This is the same unordered-LIMIT-1 mistake that picked a random restart
+    segment out of the 6,065 duplicate worker_names. Order by the thing the
+    fixture is actually supposed to maximise.
+    """
     rows = store.raw(
-        "SELECT worker_name FROM attribution "
-        "WHERE machine_num_worker > 4 AND gpu_name IS NOT NULL LIMIT 1"
+        """
+        SELECT a.worker_name, count(*) AS overlapping
+        FROM attribution a
+        JOIN attribution b
+          ON a.machine = b.machine
+         AND a.worker_name <> b.worker_name
+         AND a.start_time < b.end_time
+         AND b.start_time < a.end_time
+        WHERE a.gpu_name IS NOT NULL AND a.gpu_name <> ''
+        GROUP BY a.worker_name
+        ORDER BY overlapping DESC
+        LIMIT 1
+        """
     )
     if not rows:
-        pytest.skip("no suitable worker in the trace")
+        pytest.skip("no worker with overlapping co-tenants in the trace")
+    return str(rows[0][0])
+
+
+@pytest.fixture(scope="module")
+def gpu_sharing_worker(store: Store) -> str:
+    """A worker that shares a `gpu_name` with a TIME-OVERLAPPING peer.
+
+    Separate from `busy_worker` because sharing a machine and sharing a device
+    are different conditions, and the test that needs the second one was silently
+    getting the first.
+    """
+    rows = store.raw(
+        """
+        SELECT a.worker_name, count(*) AS peers
+        FROM attribution a
+        JOIN attribution b
+          ON a.machine = b.machine
+         AND a.gpu_name = b.gpu_name
+         AND a.worker_name <> b.worker_name
+         AND a.start_time < b.end_time
+         AND b.start_time < a.end_time
+        WHERE a.gpu_name IS NOT NULL AND a.gpu_name <> ''
+        GROUP BY a.worker_name
+        ORDER BY peers DESC
+        LIMIT 1
+        """
+    )
+    if not rows:
+        pytest.skip("no gpu-sharing worker in the trace")
     return str(rows[0][0])
 
 
@@ -173,6 +224,7 @@ class TestPeers:
         for anything. Counting them would inflate every interference claim."""
         ctx = builder.build(busy_worker)
 
+        assert ctx.colocated_peers, "fixture must have peers or this asserts nothing"
         assert all(p.overlap_s > 0 for p in ctx.colocated_peers)
 
     def test_peers_exclude_the_suspect_itself(
@@ -180,14 +232,21 @@ class TestPeers:
     ) -> None:
         ctx = builder.build(busy_worker)
 
+        assert ctx.colocated_peers
         assert all(p.worker_name != busy_worker for p in ctx.colocated_peers)
 
     def test_gpu_sharing_requires_same_machine_and_gpu_name(
-        self, builder: AttributionBuilder, busy_worker: str
+        self, builder: AttributionBuilder, gpu_sharing_worker: str
     ) -> None:
-        ctx = builder.build(busy_worker)
+        """THIS TEST HAD NEVER RUN ITS OWN PREDICATE. Its fixture worker had zero
+        gpu-sharing peers, so `all([])` returned True on every invocation since
+        the file was written. It now uses a worker that genuinely shares a
+        device, and asserts it has peers before asserting anything about them."""
+        ctx = builder.build(gpu_sharing_worker)
 
+        assert ctx.gpu_sharing_peers, "fixture must share a device or this asserts nothing"
         assert all(p.gpu_name == ctx.gpu_name for p in ctx.gpu_sharing_peers)
+        assert all(p.worker_name != gpu_sharing_worker for p in ctx.gpu_sharing_peers)
 
 
 class TestProvenance:
@@ -306,10 +365,20 @@ class TestCohortOutliers:
         kills the z-score but not the divergence. Returning [] would report 'no
         outliers', which reads exactly like a clean cohort."""
         jobs = store.raw(
-            "SELECT job_name FROM attribution WHERE duration_s > 0 "
-            "GROUP BY job_name HAVING count(*) >= 4 LIMIT 40"
+            # ORDER BY, because an unordered LIMIT made this test skip on some
+            # runs and run on others -- coverage that varies per invocation is
+            # not coverage.
+            #
+            # ASCENDING by cohort size. MAD == 0 needs over half the cohort to
+            # share an identical duration, which happens in SMALL cohorts; the
+            # first ordering tried here was DESC and found none in 200 jobs,
+            # which would have looked like "the case does not occur" rather than
+            # "we searched the wrong end". There are 4 such cohorts among the
+            # 300 smallest, the first at size 4.
+            "SELECT job_name, count(*) AS n FROM attribution WHERE duration_s > 0 "
+            "GROUP BY job_name HAVING count(*) >= 4 ORDER BY n ASC, job_name LIMIT 300"
         )
-        for (job,) in jobs:
+        for job, _n in jobs:
             outliers = builder.cohort_outliers(str(job))
             if outliers and outliers[0]["cohort_mad_s"] == 0:
                 assert all(o["modified_z"] is None for o in outliers)

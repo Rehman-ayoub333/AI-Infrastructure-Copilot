@@ -462,6 +462,8 @@ class TestSafetyConstraints:
         names = {t["name"] for t in ToolRegistry(store, "job_1", settings=settings).schemas()}
         forbidden = {"execute", "run", "cordon", "restart", "kill", "drain", "write", "delete"}
 
+        # A registry returning NO tools would satisfy both assertions below.
+        assert names, "no tools at all -- the read-only claim would be vacuous"
         assert not (names & forbidden)
         assert all(not n.startswith(("set_", "update_", "delete_")) for n in names)
 

@@ -561,6 +561,17 @@ class EventType(StrEnum):
     GROUND_TRUTH = "ground_truth"
     ERROR = "error"
 
+    #: Run-phase transitions and BASELINE progress. Added at T-31.
+    #:
+    #: The baseline phase is a DEMO ASSET, not a loading state. The console
+    #: renders "ESTABLISHING BASELINE - 4/10" from this, and the presenter
+    #: narrates it: "it is learning what normal looks like for each worker --
+    #: that is why it will not page you about the one that has always been
+    #: slow." A mechanism the audience can watch is worth more than one they
+    #: have to be told about, and this is the segment that explains the single
+    #: most counter-intuitive thing the detector does.
+    PHASE = "phase"
+
 
 class Envelope(BaseModel):
     """The ONE WebSocket message shape. The console switches on `type`.

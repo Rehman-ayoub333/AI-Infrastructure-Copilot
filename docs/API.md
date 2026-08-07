@@ -54,14 +54,26 @@ Guaranteed sequence for a single run:
 
 ```
 scenario_start
+  phase         (baseline 0/5 … 5/5, then detecting)
   sample        (batched, repeating throughout)
   anomaly
+  phase         (diagnosing)
+  cost          (repeating ~1/s — STARTS AT DETECTION, not at diagnosis)
   diagnosis     (evidence arrives inside this payload)
-  cost          (repeating, ~1/s)
+  phase         (reporting)
   runbook
   ground_truth  ← ALWAYS after diagnosis
 scenario_end
 ```
+
+`cost` starts ticking the moment the detector fires, because waste is computed
+from measured degradation and that exists before the agent has finished. It
+therefore appears **before** `diagnosis` and **more than once** — do not assume
+one cost envelope, and do not assume it follows the diagnosis.
+
+`sample` keeps flowing throughout `diagnosing`. The agent runs off the event loop
+(`asyncio.to_thread`); a measured diagnosis takes 51–75 s, so a console that
+freezes its chart while waiting has misread the stream, not received a stall.
 
 **The one ordering guarantee that matters:** `ground_truth` is emitted *after* `diagnosis`,
 never before. The Act 5 reveal only lands if the agent's answer arrives before the
@@ -86,6 +98,29 @@ confirmation. This is asserted in `tests/test_api.py`.
   "speed": 60.0
 }
 ```
+
+### `phase`
+
+Run-phase transitions and BASELINE progress.
+
+```json
+{
+  "phase": "baseline",
+  "windows_done": 4,
+  "windows_required": 5,
+  "progress": 0.8,
+  "label": "ESTABLISHING BASELINE - 4/5"
+}
+```
+
+**The baseline phase is a demo asset, not a loading state.** Render `label`
+verbatim and `progress` as a bar. This is the segment the presenter narrates —
+*"it is learning what normal looks like for each worker, which is why it will not
+page you about the one that has always been slow"* — and it is the only visible
+explanation of the single most counter-intuitive thing the detector does.
+
+`windows_required` is `0` for phases with no window count (`diagnosing`,
+`reporting`); `progress` is then `0.0`. Do not divide by it.
 
 ### `sample` — **batched**
 

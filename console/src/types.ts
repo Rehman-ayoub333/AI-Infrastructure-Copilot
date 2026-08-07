@@ -9,6 +9,7 @@ export type EventType =
   | "scenario_start"
   | "scenario_end"
   | "ground_truth"
+  | "phase"
   | "error";
 
 export interface Envelope {
@@ -85,6 +86,30 @@ export interface CostImpact {
 
   /** If true the UI MUST visually distinguish this from a measured figure. */
   estimated: boolean;
+}
+
+/**
+ * Run-phase transitions and BASELINE progress.
+ *
+ * The baseline phase is a DEMO ASSET, not a loading state. Render
+ * `label` verbatim ("ESTABLISHING BASELINE - 4/10") and `progress` as a bar.
+ * The presenter narrates this segment: it is what explains why the detector
+ * stays silent on a worker that has always been slow.
+ */
+export interface PhaseEvent {
+  phase:
+    | "idle"
+    | "loading"
+    | "baseline"
+    | "detecting"
+    | "diagnosing"
+    | "reporting"
+    | "complete";
+  windows_done: number;
+  windows_required: number;
+  /** 0..1. Zero when the phase has no window count (diagnosing, reporting). */
+  progress: number;
+  label: string;
 }
 
 export interface RemediationStep {

@@ -59,7 +59,7 @@ IDLE ──POST /api/run──▶ LOADING ──▶ BASELINE ──▶ DETECTING
 | LOADING | `SCENARIO_START` | < 1 s | job into `samples` |
 | BASELINE | `SAMPLE` | 10 windows | **detection deliberately silent** — establishing per-worker baselines (D-22) |
 | DETECTING | `SAMPLE` | rest of run | windows → pipeline |
-| DIAGNOSING | `ANOMALY`, `DIAGNOSIS` | 5–15 s | **streaming continues** — agent runs off-loop |
+| DIAGNOSING | `ANOMALY`, `COST`*, `DIAGNOSIS` | **51–75 s measured** | **streaming continues** — agent runs off-loop |
 | REPORTING | `COST`, `RUNBOOK`, `GROUND_TRUTH` | ~2 s | ground truth **last** |
 | COMPLETE | `SCENARIO_END` | — | |
 
@@ -80,8 +80,16 @@ A mechanism the audience can see is worth more than one they must be told about.
 | Multiple clients | supported (broadcast), but the demo uses one |
 | Concurrent runs | **rejected** — one at a time; `POST /api/run` while running returns 409 |
 
-**Why the agent must be off-loop:** diagnosis takes 5–15 s. If it blocks the loop, the chart
-freezes at exactly the moment a judge is watching most closely, and it reads as a crash.
+**Why the agent must be off-loop:** diagnosis takes a **measured 51–75 s** (AI_AGENT_DESIGN
+§11b), not the 5–15 s guessed here originally. If it blocks the loop, the chart freezes for over
+a minute at exactly the moment a judge is watching most closely, and it reads as a crash.
+
+**`asyncio.to_thread` alone is not sufficient, and the first implementation proved it.** The
+call was correctly wrapped, but it was `await`ed *after* the sample stream had finished — so
+nothing was left to protect and the off-loop execution bought nothing. The diagnosis is now
+started as a task the moment the anomaly fires and collected at a later tick, so SAMPLE
+envelopes keep flowing for the full duration. `tests/test_api.py::TestAgentRunsOffLoop` asserts
+the property (samples appear *between* ANOMALY and DIAGNOSIS) rather than the mechanism.
 
 ---
 
@@ -104,6 +112,14 @@ accumulate samples for 100 ms
 Target **≤ 20 messages/second**. Fix this in the backend before touching the frontend buffer —
 it is cheaper here.
 
+**MEASURED on a full job_1 run at speed 60:** 316 envelopes over 52.2 s wall clock —
+**6.1 msg/s mean, 14 msg/s peak** over any 1-second window. Inside budget with headroom for the
+cost ticker. `TICK_S = 0.1` in `orchestrator/run.py` is the knob.
+
+Batching lives in the **orchestrator**, not here, so the sequence a test asserts is byte-for-byte
+the sequence the socket sends. A test speed high enough to make the batch span exceed the job
+duration silently disables it — that happened, and `TEST_SPEED` carries the warning.
+
 ### Backpressure
 
 | Envelope | Droppable? |
@@ -115,6 +131,15 @@ it is cheaper here.
 
 `GROUND_TRUTH` **after** `DIAGNOSIS`. Asserted in `tests/test_api.py`. The reveal only lands if
 the answer precedes the confirmation, and a refactor must not be able to silently break it.
+
+That assertion previously existed as `pytest.skip("T-28")` — a stub counting as coverage for the
+demo's most load-bearing rule. It is now eleven real assertions over the actual envelope
+sequence, including one over the socket.
+
+**`COST` is the exception to the sequence.** It ticks from DETECTION, so it appears before
+`DIAGNOSIS` and repeats. Waste is computed from measured degradation, which exists the moment the
+detector fires — *"we found it, and here is the money burning while the agent works out why"* is
+both a better beat and the honest one, because the burn really did start at onset.
 
 ---
 

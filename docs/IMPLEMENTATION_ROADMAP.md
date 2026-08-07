@@ -158,12 +158,12 @@ Phase 4 risk and it is not something tests can retire.
 
 **Effort** 8–10 h. **Priority** P0.
 
-| ID | Task | Diff | Time | Deps | Success criteria |
-|---|---|---|---|---|---|
-| T-30 | `api/main.py` + startup validation | ▪▪ | 2 h | T-28 | fails fast on missing data; logs resolved config |
-| T-31 | `orchestrator/` state machine | ▪▪▪ | 4 h | T-30 | BASELINE phase emitted; agent runs **off-loop** |
-| T-32 | `api/ws.py` batched streaming | ▪▪▪ | 3 h | T-31 | ≤20 msg/s; drops only `SAMPLE`; **`GROUND_TRUTH` after `DIAGNOSIS`** |
-| T-33 | `api/routes.py` + tests | ▪▪ | 2 h | T-32 | ordering assertion passes |
+| | ID | Task | Diff | Time | Deps | Success criteria |
+|---|---|---|---|---|---|---|
+| ✅ | T-30 | `api/main.py` + startup validation | ▪▪ | 2 h | T-28 | fails fast on missing data (naming the path); WARNS on absent key/attribution; logs resolved config |
+| ✅ | T-31 | `orchestrator/` state machine | ▪▪▪ | 4 h | T-30 | BASELINE phase emitted 0/5…5/5; agent runs **off-loop** — asserted as SAMPLEs flowing *between* ANOMALY and DIAGNOSIS, not as "we called to_thread" |
+| ✅ | T-32 | `api/ws.py` batched streaming | ▪▪▪ | 3 h | T-31 | **measured 6.1 msg/s mean, 14 peak** (budget 20); drops only `SAMPLE`; **`GROUND_TRUTH` after `DIAGNOSIS`** |
+| ✅ | T-33 | `api/routes.py` + tests | ▪▪ | 2 h | T-32 | **33 tests**; ordering asserted 11 ways incl. over the socket; live and recorded diagnosis paths produce identical beats |
 
 ---
 

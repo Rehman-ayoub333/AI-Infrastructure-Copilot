@@ -119,7 +119,7 @@ else instead of killing the diagnosis mid-demo.
   └────────────────────────┬────────────────────────────────────┘
                            ▼
   ┌─────────────────────────────────────────────────────────────┐
-  │ LOOP (2–8 calls)                                             │
+  │ LOOP (2–5 calls)                                             │
   │   1. choose the tool whose result would DISCRIMINATE between │
   │      the leading hypothesis and its alternatives             │
   │   2. execute → append Evidence{tool, query, finding,          │
@@ -142,8 +142,9 @@ else instead of killing the diagnosis mid-demo.
 | Guard | Behaviour |
 |---|---|
 | Concludes before 2 tool calls | one push-back turn: *"you have not gathered evidence yet"*. Then accept. |
-| Exceeds 8 calls | force conclusion from evidence so far, cap confidence at 0.5 |
+| Exceeds 5 calls | force conclusion from evidence so far (`tool_choice` pinned to `submit_diagnosis`), cap confidence at 0.5 |
 | Malformed JSON | one repair turn, then fallback |
+| Empty `alternatives_considered` | one repair turn asking for one, then **accept anyway** — a correct fault class is not worth discarding over a presentational field (§11b) |
 | Any exception | fallback, `used_fallback=True` |
 
 **Never loop more than one repair.** A retry storm on stage is worse than a fallback.
@@ -249,10 +250,10 @@ The agent is **not** scored on detection — the detector owns that. It is score
 |---|---|---|
 | Tool calls before conclusion | ≥ 2 (median 3–4) | logged per run |
 | Correct fault class | ≥ 70 % on Substrate B labelled cases | vs derived labels |
-| Confidence calibration | mean confidence ≈ accuracy (±0.15) | reliability check across runs |
+| Confidence calibration | mean confidence ≈ accuracy (±0.15) | reliability check across runs — **MET: 0.50 mean vs 0.60 accuracy, gap 0.10** (§11b, n=5) |
 | Contradicting evidence surfaced | ≥ 1 in ≥ 50 % of runs | logged |
 | Fallback correctness | valid `Diagnosis` for every anomaly type | unit tests |
-| Latency | p95 < 15 s | logged |
+| Latency | ~~p95 < 15 s~~ **p95 < 30 s**, derived (§2) | ⛔ **NOT MET: 63 s median measured** (§11b) |
 
 **Calibration is the one to lead with.** *"Our agent's stated confidence matches its actual
 accuracy"* is a stronger claim to an infrastructure audience than a raw accuracy number, and it

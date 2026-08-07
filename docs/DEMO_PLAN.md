@@ -54,7 +54,48 @@ is visible on screen, and it is what a threshold system structurally cannot do.
 > "It's not flagging the biggest number. It's flagging the one that **changed** and **stayed
 > changed**."
 
+**DO NOT SAY "WORKER 0 IS CLEARLY DEGRADED." IT IS NOT, AND CLAIMING IT INVITES THE ONE
+QUESTION WE CANNOT SURVIVE.** Worker 0 clears the delta gate by **0.66 pp** — 5.66 pp against a
+5.0 pp trigger — and holds exactly the 3 consecutive windows required, not more. This is a
+marginal case, and saying so first is far stronger than being caught at it:
+
+> "This is a marginal detection. It clears our threshold by 0.66 percentage points and holds for
+> exactly the three windows we require. That is the honest picture — and it is the point. The
+> interesting stragglers are marginal. The obvious ones you already catch."
+
+**Marginal on both axes** (`VALIDATION_REPORT` §6.4c). The second one is starker than the first:
+
+- **Delta margin 0.66 pp** — clears the 5.0 pp trigger by 13%. A trigger of 5.7 would lose it.
+- **Run headroom ZERO** — the qualifying run is exactly 3 windows against 3 required. Windows
+  600/720/840 clear; window 960 (Δ +4.49 pp) does not. *One weaker window anywhere in that run
+  and we detect nothing at all.*
+
+We kept worker 0 as the hero anyway, and `VALIDATION_REPORT` §6.4d records why the alternatives
+were rejected: every wider-margin candidate also trips the LOUD rule — so a threshold catches it
+and demoing it would showcase the baseline's win — or is detected 39 s *after* its job ends.
+Worker 0 is the only detection that is simultaneously threshold-invisible, caught with 2028 s of
+runway left, and in a job with published prose to cross-check against.
+
+**Have the threshold provenance ready, because the obvious follow-up is "so you tuned it to
+fit."** The 5.0 pp trigger comes from `job_2`'s noise floor — the **control** job, the one with
+no straggler in it — not from anything about worker 0:
+
+> "The threshold was set from the control job's noise floor, before we looked at this case. Had
+> we tuned it to worker 0, we'd have had a wider margin and a worthless result. Job 2's worker 5
+> sits 8.5% above its cohort for the entire run and moves by −0.8 pp. Worker 0 moves by +6.6 pp.
+> That is the separation the threshold is drawn from."
+
 ### 1:35–2:05 — Agent
+
+**SAY IT IS A RECORDED RUN. In the narration, not a footnote.**
+
+> "The agent call is pre-recorded so this runs with no network. Everything upstream of it —
+> detection, timing, the benchmark — is live, and you can re-run the agent yourself with one
+> command."
+
+That sentence costs nothing and buys the room. A recording presented as live is a lie about the
+one thing this project is about, and it is the easiest thing here for a judge to catch. Details
+in `demo/RECORDED_RUN.md`.
 
 Evidence chain streams in.
 
@@ -62,10 +103,20 @@ Evidence chain streams in.
 > The model runs after, on a different question: why. It queries the cluster, forms a
 > hypothesis, and discards it when the data disagrees."
 
-Point at a contradicting evidence entry. **An agent visibly discarding its own hypothesis is the
-most convincing thing on screen.**
+Point at the rank-1 evidence line. **Worker 1 peaks HIGHER than worker 0 — 17.1% against 14.4% —
+and is still not a detection**, because its longest run is 2 windows against the 3 required. The
+agent uses that to rule out hardware heterogeneity in its own words: *"a permanently-slower GPU
+would show flat elevated divergence from t=0, not a step up at t=600s."*
 
-Cost meter counts up. Runbook staggers in.
+**An agent visibly discarding its own hypothesis is the most convincing thing on screen.**
+
+Cost meter counts up — it starts at **detection**, not at diagnosis, so it is already running
+while the agent thinks. Runbook staggers in.
+
+**The meter reads in GPU-HOURS, not dollars.** If asked why: no GPU-hour price for this hardware
+is cited anywhere in the project, and wasted GPU-hours are measured directly from the trace. *"We
+could have multiplied by a plausible-looking price. You'd have no way to check it, and neither
+would we. Apply your own — you know your rates better than we do."*
 
 ### 2:05–2:35 — Proof
 
@@ -82,6 +133,30 @@ Two slides, fast.
 > "Worker 0 degraded runs 462 to 489. Healthy worker 1 touches 523. **The degraded worker's
 > numbers sit inside the healthy range.** No threshold separates them. We don't ask 'is this
 > high' — we ask 'did this worker change, relative to its peers and to itself'."
+
+**Slide 1b — calibration. LEAD WITH THIS, not with accuracy.**
+
+Five live runs of the agent on the hero case, after the tool-correctness fix:
+
+| | measured |
+|---|---|
+| Reached `silent_straggler` | **3 of 5** (60%) |
+| Mean stated confidence | **0.50** |
+| Gap \|confidence − accuracy\| | **0.10** — inside the ±0.15 target (`AI_AGENT_DESIGN` §9) |
+| Confidence range | 0.40–0.55. **Nothing was confidently wrong.** |
+
+> "It gets this right three times in five. It also *tells you* it is about 50% sure. Its stated
+> confidence matches its actual accuracy to within a tenth — so when it says 0.5, you should
+> believe 0.5. An agent that is right 95% of the time and claims 100% is more dangerous than
+> this one."
+
+**This is a stronger slide than a clean accuracy number**, and it is the direct answer to "what
+if it's wrong?" Two of the five runs gathered byte-identical evidence and disagreed — say that
+too if pressed. The dissent is defensible: it argued worker 0 was already elevated before onset,
+which is exactly the marginal-case framing above.
+
+**Nothing on the benchmark slide depends on this.** The detector never calls a model, so
+detection rate and time-to-detect are identical whichever way the agent lands.
 
 **Slide 2 — the control**
 

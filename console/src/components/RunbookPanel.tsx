@@ -10,11 +10,13 @@ import { motion } from "motion/react";
 import { Panel } from "./Panel";
 import { RunbookStep } from "./RunbookStep";
 import { motion as tokens } from "@/design/tokens";
+import { entrance, useReducedMotion } from "@/hooks/useReducedMotion";
 import { duration } from "@/lib/format";
 import { selectors, useStore } from "@/store";
 
 export function RunbookPanel() {
   const runbook = useStore(selectors.runbook);
+  const reduced = useReducedMotion();
 
   return (
     <Panel
@@ -34,13 +36,7 @@ export function RunbookPanel() {
           {runbook.steps.map((step, i) => (
             <motion.div
               key={step.order}
-              initial={{ opacity: 0, transform: "translateY(6px)" }}
-              animate={{ opacity: 1, transform: "translateY(0px)" }}
-              transition={{
-                duration: tokens.panel,
-                delay: i * tokens.stagger,
-                ease: tokens.easeExpoOut as unknown as number[],
-              }}
+              {...entrance(reduced, i, tokens.stagger, tokens.panel)}
             >
               <RunbookStep step={step} />
             </motion.div>

@@ -32,6 +32,7 @@ import { DiagnosisPanel } from "./components/DiagnosisPanel";
 import { CostMeter } from "./components/CostMeter";
 import { RunbookPanel } from "./components/RunbookPanel";
 import { GroundTruthBadge } from "./components/GroundTruthBadge";
+import { RunOutcome } from "./components/RunOutcome";
 import { useSampleBuffer } from "./hooks/useSampleBuffer";
 import { useStream } from "./hooks/useStream";
 import { selectors, useStore } from "./store";
@@ -79,8 +80,9 @@ export default function App() {
             detectedTs={anomaly?.detected_ts ?? null}
           />
           <BaselinePanel />
-          <div className="shrink-0">
+          <div className="flex shrink-0 flex-col gap-2">
             <GroundTruthBadge />
+            <RunOutcome />
           </div>
         </div>
 

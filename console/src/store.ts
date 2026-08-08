@@ -62,6 +62,16 @@ export interface StoreState {
   cost: CostImpact | null;
   runbook: Runbook | null;
   groundTruth: GroundTruth | null;
+  /**
+   * Set by `scenario_end`. NON-EVENT 3 NEEDS SOMEWHERE TO BE VISIBLE.
+   *
+   * job_2 running start to finish and detecting nothing is a RESULT, not an
+   * empty screen. Without an explicit completion state the console is
+   * indistinguishable from one that silently failed to connect, and the
+   * presenter has nothing to point at when they say "look what did not
+   * happen."
+   */
+  summary: { anomalies: number; negativeControl: boolean } | null;
   /** Non-fatal stream errors, shown rather than swallowed. */
   error: string | null;
 
@@ -82,6 +92,7 @@ const EMPTY: Omit<StoreState, "applyEvent" | "setConnection" | "reset"> = {
   cost: null,
   runbook: null,
   groundTruth: null,
+  summary: null,
   error: null,
 };
 
@@ -107,8 +118,17 @@ export const useStore = create<StoreState>((set) => ({
           return { ...EMPTY, connection: s.connection, run, workers };
         }
 
-        case "phase":
-          return { phase: e.payload as unknown as PhaseEvent };
+        case "phase": {
+          const phase = e.payload as unknown as PhaseEvent;
+          if (phase.baselines === undefined) return { phase };
+          // Arrives ONCE, on the baseline -> detecting transition. Keys are
+          // strings on the wire; BaselinePanel indexes by numeric rank.
+          const baselines: Record<number, number> = {};
+          for (const [rank, value] of Object.entries(phase.baselines)) {
+            baselines[Number(rank)] = value;
+          }
+          return { phase, baselines };
+        }
 
         case "anomaly": {
           const anomaly = e.payload as unknown as Anomaly;
@@ -152,8 +172,15 @@ export const useStore = create<StoreState>((set) => ({
           };
         }
 
-        case "scenario_end":
-          return s;
+        case "scenario_end": {
+          const p = e.payload as { anomalies?: number; negative_control?: boolean };
+          return {
+            summary: {
+              anomalies: p.anomalies ?? 0,
+              negativeControl: p.negative_control === true,
+            },
+          };
+        }
 
         case "error":
           return { error: String((e.payload as { message?: string }).message ?? "stream error") };
@@ -199,6 +226,7 @@ export const selectors = {
   cost: (s: StoreState) => s.cost,
   runbook: (s: StoreState) => s.runbook,
   groundTruth: (s: StoreState) => s.groundTruth,
+  summary: (s: StoreState) => s.summary,
   suspectRank: (s: StoreState) => s.anomaly?.suspect_rank ?? null,
   jobId: (s: StoreState) => s.run?.job_id ?? null,
   /** "live" | "recorded". Rendered in the status bar — stated, not hidden. */

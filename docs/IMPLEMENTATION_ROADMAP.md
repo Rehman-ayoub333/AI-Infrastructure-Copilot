@@ -172,19 +172,19 @@ Phase 4 risk and it is not something tests can retire.
 **Objective** One screen a judge understands in five seconds.
 **Effort** 26–34 h. **Priority** P0. **Make it correct in grey before beautiful.**
 
-| ID | Task | Diff | Time | Deps | Success criteria |
-|---|---|---|---|---|---|
-| F-01 | Foundation: `cn`, formatters, store, `useAct` | ▪▪ | 3 h | T-33 | `act` derived, never assigned |
-| F-02 | **`useSampleBuffer`** ring buffer | ▪▪▪ | 3 h | F-01 | hard cap 300; **stable array reference**; bucketed averaging |
-| F-03 | `useStream` + reconnect | ▪▪ | 2 h | F-02 | holds last frame on drop |
-| F-04 | `shadcn@canary` primitives, restyled | ▪▪ | 2 h | — | 4px radius, no shadows, our tokens |
-| F-05 | `Panel`, `StatusBar`, `CohortGrid`, `WorkerCell` | ▪▪ | 4 h | F-04 | **10 cells not 64**; grid throttled 10 Hz |
-| F-06 | **`BaselinePanel`** | ▪▪▪ | 3 h | F-05 | shows baseline vs current for **all** workers, including un-flagged |
-| F-07 | `DivergenceChart` | ▪▪▪ | 4 h | F-02 | **fixed Y domain**; ≤300 points; delta band |
-| F-08 | `DiagnosisPanel`, `ConfidenceArc`, `EvidenceChain`, `EvidenceEntry` | ▪▪▪ | 5 h | F-05 | evidence staggers 40 ms; contradictions prominent; `used_fallback` visible |
-| F-09 | `CostMeter`, `RunbookPanel`, `GroundTruthBadge` | ▪▪▪ | 4 h | F-08 | odometer; `ESTIMATED` chip; emerald exactly once |
-| F-10 | Choreography pass, acts 0–5 | ▪▪▪ | 4 h | F-09 | the three **non-events** are visible as non-events |
-| F-11 | Hardening: profile, projector, offline, reduced-motion | ▪▪▪ | 4 h | F-10 | 16 ms frames; `CostMeter` doesn't re-render on samples; runs with network off |
+| | ID | Task | Diff | Time | Deps | Success criteria |
+|---|---|---|---|---|---|---|
+| ✅ | F-01 | Foundation: `cn`, formatters, store, `useAct` | ▪▪ | 3 h | T-33 | `act` derived by `selectAct`; **no setter exists** — asserted |
+| ✅ | F-02 | **`useSampleBuffer`** ring buffer | ▪▪▪ | 3 h | F-01 | hard cap 300; **stable array reference** + version counter; **weighted** bucketed averaging — 7 tests |
+| ✅ | F-03 | `useStream` + reconnect | ▪▪ | 2 h | F-02 | holds last frame on drop; re-sends the job request on reconnect |
+| ✅ | F-04 | `shadcn@canary` primitives, restyled | ▪▪ | 2 h | — | 4px radius, no shadows, our tokens; unused primitives deleted |
+| ✅ | F-05 | `Panel`, `StatusBar`, `CohortGrid`, `WorkerCell` | ▪▪ | 4 h | F-04 | **10 cells not 64**, rank labels visible; grid published at 10 Hz via `useTelemetry` |
+| ✅ | F-06 | **`BaselinePanel`** | ▪▪▪ | 3 h | F-05 | baseline vs current for **all** workers; needed a new `baselines` payload on the phase transition |
+| ✅ | F-07 | `DivergenceChart` | ▪▪▪ | 4 h | F-02 | **fixed Y domain** ±35% of cohort median; ≤300 points; onset→detection band |
+| ✅ | F-08 | `DiagnosisPanel`, `ConfidenceArc`, `EvidenceChain`, `EvidenceEntry` | ▪▪▪ | 5 h | F-05 | evidence staggers 40 ms; contradictions **brighter**, not dimmer; `used_fallback` visible |
+| ✅ | F-09 | `CostMeter`, `RunbookPanel`, `GroundTruthBadge` | ▪▪▪ | 4 h | F-08 | count-up; `ESTIMATED` chip; emerald exactly once — asserted |
+| ✅ | F-10 | Choreography pass, acts 0–5 | ▪▪▪ | 4 h | F-09 | the three **non-events** asserted against real envelope fixtures |
+| ✅ | F-11 | Hardening: profile, projector, offline, reduced-motion | ▪▪▪ | 4 h | F-10 | `CostMeter` re-render count pinned at 0 across 50 samples; reduced-motion = opacity-only; **`npm run build` green, fonts inlined** |
 
 ---
 

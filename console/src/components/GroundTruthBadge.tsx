@@ -19,20 +19,20 @@ import { motion } from "motion/react";
 import { Badge } from "./ui/badge";
 import { cn } from "@/lib/utils";
 import { motion as tokens } from "@/design/tokens";
+import { entrance, useReducedMotion } from "@/hooks/useReducedMotion";
 import { duration } from "@/lib/format";
 import { selectors, useStore } from "@/store";
 
 export function GroundTruthBadge() {
   const groundTruth = useStore(selectors.groundTruth);
+  const reduced = useReducedMotion();
   if (groundTruth === null) return null;
 
   const match = groundTruth.matched && groundTruth.culprit_correct !== false;
 
   return (
     <motion.div
-      initial={{ opacity: 0, transform: "translateY(8px)" }}
-      animate={{ opacity: 1, transform: "translateY(0px)" }}
-      transition={{ duration: tokens.beat, ease: tokens.easeExpoOut as unknown as number[] }}
+      {...entrance(reduced, 0, 0, tokens.beat)}
       className={cn(
         "flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[8px] border px-3 py-2",
         match ? "border-confirmed bg-confirmed/10" : "border-warn bg-warn/10",

@@ -13,9 +13,12 @@
 import { AnimatePresence, motion } from "motion/react";
 import { EvidenceEntry } from "./EvidenceEntry";
 import { motion as tokens } from "@/design/tokens";
+import { entrance, useReducedMotion } from "@/hooks/useReducedMotion";
 import type { Evidence } from "@/types";
 
 export function EvidenceChain({ evidence }: { evidence: Evidence[] }) {
+  const reduced = useReducedMotion();
+
   if (evidence.length === 0) {
     return (
       <p className="font-mono text-[12px] text-fg-tertiary">
@@ -30,13 +33,7 @@ export function EvidenceChain({ evidence }: { evidence: Evidence[] }) {
         {evidence.map((entry, i) => (
           <motion.div
             key={`${entry.step}-${entry.tool}`}
-            initial={{ opacity: 0, transform: "translateY(6px)" }}
-            animate={{ opacity: 1, transform: "translateY(0px)" }}
-            transition={{
-              duration: tokens.panel,
-              delay: i * tokens.stagger,
-              ease: tokens.easeExpoOut as unknown as number[],
-            }}
+            {...entrance(reduced, i, tokens.stagger, tokens.panel)}
           >
             <EvidenceEntry entry={entry} />
           </motion.div>

@@ -127,8 +127,8 @@ gets got wrong once; profile before the demo, not after it fails.
 | `CohortGrid` | 10 cells, 10 Hz | re-render per sample |
 | `WorkerCell` | one cell's colour + ring | hold state |
 | `DivergenceChart` | 2 lines + delta band | receive >300 points; **auto-scale Y** |
-| `BaselinePanel` | baseline vs current per worker | hide workers that are not flagged — **the un-flagged ones are the point** |
-| `DiagnosisPanel` | verdict, border state, **its own two scroll regions** | render evidence itself (delegate); let either region starve the other |
+| `BaselinePanel` | baseline, current, delta **and run length**, per worker | hide workers that are not flagged — **the un-flagged ones are the point**; show delta without run — **that half alone argues against the detection** |
+| `DiagnosisPanel` | **detection** verdict as headline, **cause** as a secondary line, border state, its own two scroll regions | render the agent's `fault_class` as the headline — see below; let either scroll region starve the other |
 | `ConfidenceArc` | arc + label | hide or de-emphasise low confidence |
 | `EvidenceChain` | scroll + stagger | animate on every parent re-render; **be the thing that gets squeezed out** |
 | `CostMeter` | odometer digits | re-render from sample events; abbreviate the number |
@@ -168,16 +168,47 @@ Losing the end of the agent's reasoning is far worse than a second scrollbar.
 
 | | 1920×1080 (projector) | 1440×900 (laptop) |
 |---|---|---|
-| DiagnosisPanel | 461px | 353px |
+| **left** CohortGrid | 132px | 132px |
+| DivergenceChart | 434px | 254px |
+| BaselinePanel | 290px — **all 10 rows** | 290px — **all 10 rows** |
+| **right** DiagnosisPanel | 461px | 353px |
 | ├ narrative | 237px | 155px |
 | └ evidence | 158px | 132px (floor) |
 | CostMeter | 196px | 196px |
 | RunbookPanel | 307px | 235px |
-| Explanation visible unscrolled | **7 of 8 lines** | **4 of 11 lines** |
+| Explanation visible unscrolled | **7 of 8 lines** | **3 of 11 lines** |
+
+`BaselinePanel` is `shrink-0` at 290px and `DivergenceChart` absorbs the
+remainder. It had no height of its own and truncated at **r5 — six of ten
+workers — at 1920×1080**. The un-flagged rows are the entire point of that
+panel, so being the first thing squeezed is the one behaviour it cannot have. A
+chart with less height degrades gracefully; a truncated worker list lies by
+omission.
 
 At the projector size the explanation is effectively fully visible. At laptop
 size it scrolls — acceptable under "must not break at 1440×900", and the reason
 the scroll region exists.
+
+### Two verdicts, two slots
+
+**The headline is the DETECTOR's classification. The cause is the AGENT's, and
+it goes on a separate line.**
+
+They answer different questions and conflating them printed `NONE` in hero type
+on the demo's hero case. The detector says WHAT happened — silent straggler or
+loud transient — a measured, deterministic result that is never "none" when an
+anomaly exists, and the same classification `bench/labels.py` scores against.
+The agent says WHY, and with only Substrate A tools it frequently cannot: there
+is no join to machine-level data, so `FaultClass.NONE` is the correct, honest
+answer. Rendered in the headline slot it looked like the detector had found
+nothing.
+
+`none`, `unknown` **and `silent_straggler`** all render as *"cause: not
+determined from Substrate A"*. The third is subtler than the other two: it is a
+real `FaultClass`, but it only restates the detection, so showing it would print
+the same words twice in two slots as though the second were new information. The
+causes that say something the detection does not — colocation, GPU sharing, I/O
+starvation, resource mismatch, hardware heterogeneity — all require Substrate B.
 
 ### The fixed-Y-domain rule
 

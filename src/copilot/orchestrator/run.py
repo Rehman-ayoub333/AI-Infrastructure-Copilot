@@ -304,6 +304,19 @@ class RunOrchestrator:
                         bound.info("baseline.complete", baselines=pipeline.scorer.baselines())
                     continue
 
+                # RUN LENGTHS, EVERY CLOSED WINDOW. BaselinePanel needs the
+                # persistence half of D-22 to be visible, not just the delta:
+                # on job_1 the delta column alone ARGUES AGAINST the detection,
+                # because rank 1's delta is larger than rank 0's and rank 1 was
+                # correctly ignored. ~25 extra envelopes over a full run.
+                yield self._phase_envelope(
+                    RunPhase.DETECTING,
+                    window.end_ts,
+                    windows_done,
+                    baseline_windows,
+                    runs=pipeline.scorer.longest_runs(),
+                )
+
                 if found and anomaly is None:
                     anomaly = found[0]
                     suspect_rank = anomaly.suspect_rank
@@ -516,6 +529,7 @@ class RunOrchestrator:
         done: int,
         required: int,
         baselines: dict[int, float | None] | None = None,
+        runs: dict[int, int] | None = None,
     ) -> Envelope:
         payload: dict[str, Any] = {
             "phase": phase.value,
@@ -528,6 +542,9 @@ class RunOrchestrator:
                 else phase.value.upper()
             ),
         }
+        if runs is not None:
+            payload["runs"] = {str(rank): value for rank, value in runs.items()}
+            payload["runs_required"] = self.settings.straggler_persistence_windows
         if baselines is not None:
             # Only the workers that actually established one. A worker with no
             # baseline is not rendered as 0.0 -- that would read as "normal".

@@ -136,17 +136,25 @@ make this fail?"
 
 ## Immediate next step
 
-**A UI fix prompt was issued and not yet reported back.** Three bugs found in a
-visual review of job_4 at DIAGNOSING, 1920×1080:
+**UI fixes are DONE** (clipped diagnosis, contradictory runbook, missing evidence
+panel). Root cause of two of them was general: `Panel`'s body had no overflow
+bound, so overflowing content painted over its neighbour. Every Panel body now
+clips or scrolls, asserted across every section. RUNBOOK now emits at DIAGNOSING
+rather than REPORTING — it was ~20s late on job_1, worse on job_4.
+`FRONTEND_DESIGN` amended: DiagnosisPanel is now a second scrollable element,
+with measured geometry recorded.
 
-1. DIAGNOSIS text clipped mid-sentence, overlapped by WASTED CAPACITY, nothing
-   scrolls. The agent's reasoning is unreadable.
-2. RUNBOOK reads "awaiting diagnosis" while a diagnosis is displayed.
-3. EVIDENCE panel not visible at all in that state.
+**Outstanding — needs human eyes, cannot be tested:**
 
-**And the human still needs to click `job_1` (2nd button, top row), let it run to
-detection, and screenshot the moment worker 0 lights up.** That reveal has never
-been seen by a human. It is the gating item for Phase 8.
+1. **Click `job_1` (2nd button, top row), run to detection, screenshot the moment
+   worker 0 lights up.** That reveal has never been seen by a human. Gating item
+   for Phase 8.
+2. **Judge the 1440×900 layout.** Computed (not observed): the explanation shows
+   7 of 8 lines at 1920×1080, but only 4 of 11 at 1440×900. If laptop size
+   matters, the cheapest lever is CostMeter's 196px floor — trimming the no-price
+   note returns ~30px to the narrative.
+
+Then Phase 8 (D-01…D-07).
 
 After that: Phase 8 (D-01…D-07) — `make demo` offline and deterministic, backup
 video, metrics slide from `make bench`, ≤6-slide deck, README verified on a clean

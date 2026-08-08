@@ -54,6 +54,9 @@ export interface StoreState {
 
   /** Per-worker baseline divergence, from the detector. Drives BaselinePanel. */
   baselines: Record<number, number>;
+  /** Per-worker longest qualifying run, and the number required to fire. */
+  runs: Record<number, number>;
+  runsRequired: number;
   workers: Record<number, WorkerState>;
 
   anomaly: Anomaly | null;
@@ -85,6 +88,8 @@ const EMPTY: Omit<StoreState, "applyEvent" | "setConnection" | "reset"> = {
   run: null,
   phase: null,
   baselines: {},
+  runs: {},
+  runsRequired: 3,
   workers: {},
   anomaly: null,
   diagnosis: null,
@@ -120,6 +125,13 @@ export const useStore = create<StoreState>((set) => ({
 
         case "phase": {
           const phase = e.payload as unknown as PhaseEvent;
+          if (phase.runs !== undefined) {
+            const runs: Record<number, number> = {};
+            for (const [rank, value] of Object.entries(phase.runs)) {
+              runs[Number(rank)] = value;
+            }
+            return { phase, runs, runsRequired: phase.runs_required ?? s.runsRequired };
+          }
           if (phase.baselines === undefined) return { phase };
           // Arrives ONCE, on the baseline -> detecting transition. Keys are
           // strings on the wire; BaselinePanel indexes by numeric rank.
@@ -219,6 +231,8 @@ export const selectors = {
   connection: (s: StoreState) => s.connection,
   phase: (s: StoreState) => s.phase,
   baselines: (s: StoreState) => s.baselines,
+  runs: (s: StoreState) => s.runs,
+  runsRequired: (s: StoreState) => s.runsRequired,
   workers: (s: StoreState) => s.workers,
   anomaly: (s: StoreState) => s.anomaly,
   diagnosis: (s: StoreState) => s.diagnosis,

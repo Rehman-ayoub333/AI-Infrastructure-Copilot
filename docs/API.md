@@ -140,6 +140,24 @@ this payload, D-22 has to be explained in words instead of pointed at.
 Workers that never established a baseline are **absent from the map**, not zero
 — rendering a missing baseline as `0.0` would read as "normal".
 
+**On every closed window during `detecting`**, the payload carries `runs` — each
+worker's LONGEST consecutive run over both gates — and `runs_required`:
+
+```json
+{ "phase": "detecting", "windows_done": 12, "windows_required": 5,
+  "progress": 1.0, "label": "DETECTING",
+  "runs": {"0": 3, "1": 2, "2": 2, "6": 1, "...": 0}, "runs_required": 3 }
+```
+
+This is the **persistence** half of D-22, and `BaselinePanel` is misleading
+without it. Measured on job_1: rank 1's delta is *larger* than rank 0's and rank
+1 is correctly not flagged, because its longest run reached 2 against the 3
+required. A panel showing delta alone tells the viewer the detector picked the
+wrong worker.
+
+The LONGEST run, not the live counter: the live value resets to 0 on any failed
+window, so by the end of a run it is 0 for everyone and explains nothing.
+
 ### `sample` — **batched**
 
 Never one envelope per sample. The backend aggregates per tick. Target ≤ 20 messages/sec

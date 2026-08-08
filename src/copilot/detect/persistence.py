@@ -48,6 +48,17 @@ class WorkerState:
     baseline_samples: list[float] = field(default_factory=list)
     baseline: float | None = None
     run_length: int = 0
+    #: HIGH-WATER MARK of run_length, which resets to 0 on any failed window.
+    #:
+    #: Exists for the console. BaselinePanel showed delta alone, and on job_1
+    #: that argues AGAINST the detection: rank 1's delta is LARGER than rank 0's
+    #: (+5.0pp vs +4.4pp) and rank 1 was correctly not flagged, because its run
+    #: reached 1 window against the 3 required. Without the run length on
+    #: screen, the discrimination looks arbitrary or simply wrong.
+    #:
+    #: The high-water mark rather than the live counter: by the end of a run the
+    #: live value is usually 0 for everyone, which explains nothing.
+    longest_run: int = 0
     run_start_ts: float | None = None
     emitted: bool = False
 
@@ -72,6 +83,15 @@ class PersistenceScorer:
         which is on the never-cut list: without it, the reason we stay silent on
         the always-slow worker is invisible and has to be explained in words."""
         return {rank: st.baseline for rank, st in sorted(self._state.items())}
+
+    def longest_runs(self) -> dict[int, int]:
+        """Longest consecutive run over BOTH gates, per worker.
+
+        The other half of D-22. Delta says a worker changed; this says whether
+        it stayed changed, and it is the half that explains every non-detection
+        the console displays.
+        """
+        return {rank: st.longest_run for rank, st in sorted(self._state.items())}
 
     def update(
         self,
@@ -159,6 +179,7 @@ class PersistenceScorer:
             #             parity, which is a recovery, not a degradation.
             if delta > s.straggler_delta_pct and divergence > s.straggler_min_divergence_pct:
                 st.run_length += 1
+                st.longest_run = max(st.longest_run, st.run_length)
                 if st.run_length == 1:
                     st.run_start_ts = window_ts
 

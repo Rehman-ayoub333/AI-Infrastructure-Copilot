@@ -22,12 +22,47 @@ import { ACT, actAccent, semantic } from "@/design/tokens";
 import { deviceLabel, faultLabel } from "@/lib/format";
 import { useAct } from "@/hooks/useAct";
 import { selectors, useStore } from "@/store";
+import type { Anomaly } from "@/types";
+
+/**
+ * The DETECTOR's verdict, from the anomaly it emitted.
+ *
+ * bench/labels.py maps a Substrate A silent anomaly to SILENT_STRAGGLER, so
+ * this is the same classification the benchmark scores against — not a label
+ * invented for the UI.
+ */
+function headlineFor(anomaly: Anomaly | null): string {
+  if (anomaly === null) return "NO DETECTION";
+  return anomaly.anomaly_class === "loud" ? "LOUD TRANSIENT" : "SILENT STRAGGLER";
+}
+
+/**
+ * Did the agent actually attribute a CAUSE?
+ *
+ * `none` and `unknown` are explicit declines. `silent_straggler` is subtler: it
+ * is a real FaultClass, but it only restates the detection -- "the cause is
+ * that this worker is a straggler" is the observation, not an explanation. When
+ * the agent returns it, the panel would print SILENT STRAGGLER twice, in two
+ * slots, as though the second were additional information.
+ *
+ * All three mean the same thing to a viewer: no cause was attributed beyond
+ * what the detector already said. The genuine causes -- colocation, GPU
+ * sharing, I/O starvation, resource mismatch, hardware heterogeneity -- all
+ * require Substrate B and all say something the detection does not.
+ */
+function isCauseDetermined(faultClass: string): boolean {
+  return !["none", "unknown", "silent_straggler"].includes(faultClass);
+}
 
 export function DiagnosisPanel() {
   const act = useAct();
   const diagnosis = useStore(selectors.diagnosis);
+  const anomaly = useStore(selectors.anomaly);
   const evidence = useStore(selectors.evidence);
   const source = useStore(selectors.diagnosisSource);
+  const detectionHeadline = headlineFor(anomaly);
+  const causeDetermined =
+    diagnosis !== null && isCauseDetermined(diagnosis.fault_class);
 
   // Cyan from the moment evidence exists until the run moves on. The border is
   // the state; there is no spinner anywhere in this console.
@@ -69,11 +104,28 @@ export function DiagnosisPanel() {
         </div>
       ) : (
         <>
+          {/* ── HEADLINE = THE DETECTOR'S VERDICT, NOT THE AGENT'S ──────────
+              These are two different questions and they were being conflated.
+
+              The DETECTOR classifies WHAT happened: a silent straggler, or a
+              loud transient. That is a measured, deterministic result and it is
+              never "none" when an anomaly exists.
+
+              The AGENT determines WHY. With only Substrate A tools it often
+              cannot -- there is no join to machine-level data, so "I cannot
+              attribute a cause from this substrate" is the CORRECT answer, and
+              FaultClass.NONE is how it says so.
+
+              Rendering that agent answer in the headline slot printed "NONE" in
+              hero type on the demo's hero case: a correct, honest piece of
+              reasoning displayed as though the detector had found nothing. The
+              detection verdict goes here; the cause goes below, and its absence
+              is stated rather than shown as a void. */}
           <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[22px] leading-[28px] font-medium text-fg">
-                  {faultLabel(diagnosis.fault_class)}
+                  {detectionHeadline}
                 </span>
                 {diagnosis.used_fallback ? (
                   <Badge tone="warn" title="rule-based fallback, not model reasoning">
@@ -84,8 +136,23 @@ export function DiagnosisPanel() {
               <div className="mt-0.5 font-mono text-[12px] text-fg-secondary">
                 {deviceLabel(diagnosis.culprit_rank, diagnosis.culprit_node)}
               </div>
+              <div className="mt-1.5 text-[13px] leading-[18px]">
+                <span className="text-fg-tertiary">cause: </span>
+                {causeDetermined ? (
+                  <span className="text-fg">{faultLabel(diagnosis.fault_class)}</span>
+                ) : (
+                  <span className="text-fg-secondary">
+                    not determined from Substrate A
+                    <span className="text-fg-tertiary"> — no join to machine-level data</span>
+                  </span>
+                )}
+              </div>
             </div>
-            <ConfidenceArc value={diagnosis.confidence} accent={accent} />
+            {/* shrink-0 so the arc cannot be overlapped by a long verdict --
+                they collided at 1920x1080. */}
+            <div className="shrink-0">
+              <ConfidenceArc value={diagnosis.confidence} accent={accent} />
+            </div>
           </div>
 
           <p className="mt-2 text-[15px] leading-[24px] text-fg">{diagnosis.explanation}</p>

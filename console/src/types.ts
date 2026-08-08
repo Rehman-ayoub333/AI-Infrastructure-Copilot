@@ -23,6 +23,13 @@ export interface Anomaly {
   detected_ts: number;
   onset_ts: number | null;
   detector: string;
+  /**
+   * The DETECTOR's classification of WHAT happened. Distinct from the agent's
+   * fault_class, which is WHY. This one is measured and deterministic, and is
+   * what bench/labels.py scores against; it is never "none" when an anomaly
+   * exists. It belongs in the headline slot -- see DiagnosisPanel.
+   */
+  anomaly_class: "silent" | "loud";
   job_id: string;
   suspect_node: string | null;
   suspect_device: string | null;
@@ -116,6 +123,17 @@ export interface PhaseEvent {
    * Workers that never established a baseline are absent, not zero.
    */
   baselines?: Record<string, number>;
+  /**
+   * Longest consecutive run over BOTH gates, per worker, keyed by rank as a
+   * string. Emitted on every closed window during `detecting`.
+   *
+   * This is the persistence half of D-22, and BaselinePanel is unusable without
+   * it: delta ALONE argues against the detection on job_1, where rank 1 has a
+   * larger delta than rank 0 and was correctly not flagged.
+   */
+  runs?: Record<string, number>;
+  /** Consecutive windows required to fire. The denominator in "3/3". */
+  runs_required?: number;
 }
 
 export interface RemediationStep {

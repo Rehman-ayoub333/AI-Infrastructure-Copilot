@@ -89,7 +89,7 @@ describe("job_1 — the hero case", () => {
     await mount();
     playAll(job1 as unknown as Envelope[]);
 
-    expect(screen.getByText(/SILENT STRAGGLER/i)).toBeDefined();
+    expect(screen.getAllByText("SILENT STRAGGLER").length).toBeGreaterThan(0);
     expect(screen.getByText(/ground truth · match/i)).toBeDefined();
     expect(screen.getByText(/run complete · 1 detection/i)).toBeDefined();
   });
@@ -221,7 +221,7 @@ describe("the DIAGNOSING state — where the layout bugs lived", () => {
     playToDiagnosis();
 
     // The diagnosis IS displayed...
-    expect(screen.getByText(/SILENT STRAGGLER/i)).toBeDefined();
+    expect(screen.getAllByText("SILENT STRAGGLER").length).toBeGreaterThan(0);
     // ...so the runbook panel must not claim to be waiting for it.
     expect(screen.queryByText(/awaiting diagnosis/i)).toBeNull();
   });
@@ -276,5 +276,87 @@ describe("the DIAGNOSING state — where the layout bugs lived", () => {
     const panel = screen.getByText("Wasted capacity").closest("section") as HTMLElement;
     expect(within(panel).getByText(/estimated/i)).toBeDefined();
     expect(within(panel).getByText(/no gpu-hour price is cited/i)).toBeDefined();
+  });
+});
+
+/**
+ * Regression tests for the first human review of job_1 at REPORTING, 1920x1080.
+ *
+ * All three were things the machine could not have flagged: a correct value in
+ * the wrong slot, a true column that argued against its own conclusion, and a
+ * list quietly cut in half. Every one of them rendered without error.
+ */
+describe("REPORTING — the first human review", () => {
+  it("BUG 1: headlines the DETECTOR's verdict, never 'NONE'", async () => {
+    // The agent may legitimately return FaultClass.NONE -- with only Substrate
+    // A it often cannot attribute a cause, and saying so is correct. But that
+    // is the answer to WHY, and it was being printed in the slot that answers
+    // WHAT, so the demo's hero case read "NONE" in hero type.
+    await mount();
+    playAll(job1 as unknown as Envelope[]);
+
+    const panel = screen.getByText("Diagnosis").closest("section") as HTMLElement;
+    expect(within(panel).getByText("SILENT STRAGGLER")).toBeDefined();
+    expect(within(panel).queryByText("NONE")).toBeNull();
+    // The cause line must not simply repeat the headline.
+    expect(within(panel).getAllByText("SILENT STRAGGLER")).toHaveLength(1);
+  });
+
+  it("BUG 1: states the cause separately, and says so when it is undetermined", async () => {
+    const undetermined = (job1 as unknown as Envelope[]).map((e) =>
+      e.type === "diagnosis"
+        ? { ...e, payload: { ...e.payload, fault_class: "none" } }
+        : e,
+    );
+    await mount();
+    playAll(undetermined);
+
+    const panel = screen.getByText("Diagnosis").closest("section") as HTMLElement;
+    // Detection verdict still headlines...
+    expect(within(panel).getByText("SILENT STRAGGLER")).toBeDefined();
+    // ...and the missing cause is stated, not rendered as a void.
+    expect(within(panel).getByText(/not determined from Substrate A/i)).toBeDefined();
+    expect(within(panel).queryByText("NONE")).toBeNull();
+  });
+
+  it("BUG 2: shows the run column, the half of the rule that explains it", async () => {
+    // Delta ALONE argues against the detection here: r1's delta is larger than
+    // r0's and r1 was correctly not flagged. Without the run column the choice
+    // looks arbitrary.
+    await mount();
+    playAll(job1 as unknown as Envelope[]);
+
+    const panel = screen.getByText(/baseline vs current/i).closest("section") as HTMLElement;
+    // The column header, not the word "run" in the footnote.
+    expect(within(panel).getAllByText("run").length).toBeGreaterThan(0);
+    // r0 reached the threshold; r1 did not. Both must be legible as numbers.
+    expect(within(panel).getAllByText("3/3").length).toBe(1);
+    expect(within(panel).getAllByText("2/3").length).toBeGreaterThan(0);
+  });
+
+  it("BUG 2: the flagged worker is NOT the one with the largest delta", () => {
+    // Pins the very situation that made the missing column dangerous. If the
+    // data ever changes so that the flagged worker also has the largest delta,
+    // this test fails and the comment explaining why the column exists should
+    // be revisited rather than left describing a case that no longer occurs.
+    const runs = (job1 as unknown as Envelope[])
+      .filter((e) => e.type === "phase" && "runs" in (e.payload as object))
+      .pop()!.payload as { runs: Record<string, number>; runs_required: number };
+
+    expect(runs.runs["0"]).toBeGreaterThanOrEqual(runs.runs_required);
+    expect(runs.runs["1"]).toBeLessThan(runs.runs_required);
+  });
+
+  it("BUG 3: renders all ten workers, not six", async () => {
+    // It truncated at r5 -- six of ten -- and the un-flagged rows are the point
+    // of the panel, so being cut is the one behaviour it cannot have.
+    await mount();
+    playAll(job1 as unknown as Envelope[]);
+
+    const panel = screen.getByText(/baseline vs current/i).closest("section") as HTMLElement;
+    for (let rank = 0; rank < 10; rank++) {
+      expect(within(panel).getByText(`r${rank}`)).toBeDefined();
+    }
+    expect(panel.className).toMatch(/min-h-\[290px\]/);
   });
 });

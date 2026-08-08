@@ -128,12 +128,56 @@ gets got wrong once; profile before the demo, not after it fails.
 | `WorkerCell` | one cell's colour + ring | hold state |
 | `DivergenceChart` | 2 lines + delta band | receive >300 points; **auto-scale Y** |
 | `BaselinePanel` | baseline vs current per worker | hide workers that are not flagged — **the un-flagged ones are the point** |
-| `DiagnosisPanel` | verdict, border state | render evidence itself (delegate) |
+| `DiagnosisPanel` | verdict, border state, **its own two scroll regions** | render evidence itself (delegate); let either region starve the other |
 | `ConfidenceArc` | arc + label | hide or de-emphasise low confidence |
-| `EvidenceChain` | scroll + stagger | animate on every parent re-render |
+| `EvidenceChain` | scroll + stagger | animate on every parent re-render; **be the thing that gets squeezed out** |
 | `CostMeter` | odometer digits | re-render from sample events; abbreviate the number |
 | `RunbookPanel` | steps + copy | execute without explicit confirm |
 | `GroundTruthBadge` | the Act 5 beat | appear more than once; hide a MISMATCH |
+
+### AMENDED: DiagnosisPanel scrolls too
+
+This document originally said only `EvidenceChain` scrolls. **That was wrong, and
+it produced a real bug.**
+
+Found reviewing `job_4` at DIAGNOSING on 1920×1080: the agent's explanation ran
+past the panel, was painted over by `CostMeter` below it, and was cut
+mid-sentence — *"only 9 of 182 windows ever…"* — with no scrollbar anywhere. The
+most important text on the screen was unreadable. The evidence chain was not
+visible at all in that state, pushed off the bottom by the verdict above it.
+
+The root cause was general, not local: `Panel`'s body had no `overflow` bound. A
+flex child shrinks; its overflowing **content** does not. Every panel could
+paint over its neighbour, and one did.
+
+So:
+
+1. **Every `Panel` body clips or scrolls its own content.** Asserted in
+   `App.test.tsx` across every rendered section.
+2. **`DiagnosisPanel` has two scroll regions**, weighted 3:2 — narrative
+   (verdict, explanation, ruled-out alternatives) and evidence. Proportional
+   weights rather than a percentage max-height, because a percentage resolves
+   only against a definite containing block and this one is a flex item inside a
+   flex item inside a grid cell.
+3. **Evidence has a 132px floor.** It is the answer to "is this just a wrapper?"
+   and must never be what gets squeezed out — which is exactly what happened.
+
+Losing the end of the agent's reasoning is far worse than a second scrollbar.
+
+**Measured at the two target sizes**, on `job_1`'s 601-character explanation:
+
+| | 1920×1080 (projector) | 1440×900 (laptop) |
+|---|---|---|
+| DiagnosisPanel | 461px | 353px |
+| ├ narrative | 237px | 155px |
+| └ evidence | 158px | 132px (floor) |
+| CostMeter | 196px | 196px |
+| RunbookPanel | 307px | 235px |
+| Explanation visible unscrolled | **7 of 8 lines** | **4 of 11 lines** |
+
+At the projector size the explanation is effectively fully visible. At laptop
+size it scrolls — acceptable under "must not break at 1440×900", and the reason
+the scroll region exists.
 
 ### The fixed-Y-domain rule
 

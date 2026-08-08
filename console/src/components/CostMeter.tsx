@@ -32,7 +32,7 @@ export function CostMeter() {
     <Panel
       label="Wasted capacity"
       meta={cost ? `${cost.gpu_count} GPUs · whole cohort` : null}
-      className="min-h-[132px]"
+      className="min-h-[196px] shrink-0"
     >
       {cost === null ? (
         <div className="font-mono text-[56px] leading-[60px] tabular-nums text-fg-tertiary">

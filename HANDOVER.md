@@ -1,0 +1,165 @@
+# Handover — read this first in a new chat
+
+Continuity note for a fresh conversation. Nothing in the repo changes because of
+this file; it exists so context is not lost.
+
+---
+
+## Working relationship
+
+- **You (the assistant) are the technical architect and product lead.** Not the coder.
+- **Claude Code writes the code.** The human relays Claude Code's raw output here.
+- **Your job each turn:** (1) what happened and what it means, (2) any decision that
+  needs making, (3) the next prompt for Claude Code, ready to paste.
+- **Human is Rehman Ayoub.** Building this for a hackathon, a post-BS scholarship
+  application, and a portfolio. All three audiences matter — the scholarship one
+  values documented failures and rigour more than features.
+- **Style:** concise. Short verdicts, no padding. Rigour stays; commentary is cut.
+
+---
+
+## The project in one paragraph
+
+**AI Infrastructure Copilot** — an autonomous SRE agent for GPU training fleets.
+It detects *silent stragglers*: a worker that degrades ~10% relative to its cohort
+while every absolute value stays inside the normal range, so no static threshold
+can see it. Detection is statistical (median/MAD + persistence). An LLM agent runs
+*after* detection to explain why. Built on the real Alibaba GPU Cluster Trace v2020.
+
+For the **AI Infra Summit Hackathon**, Sept 10–17 2026, Santa Clara.
+
+---
+
+## The five load-bearing facts
+
+Any change contradicting one of these needs new measurement, not a new argument.
+
+1. **The main PAI trace has no time-series telemetry** — `sensor` and
+   `machine_metric` are per-instance lifetime aggregates. Hence the dual-substrate
+   architecture.
+2. **No thermal, ECC, NVLink, PCIe, or collective-latency columns exist.** We do
+   not diagnose those faults. Removing them was a credibility gain.
+3. **The demo hero is job_1 worker 0, not worker 6.** The dataset README points at
+   worker 6, whose anomaly is a loud transient any threshold catches.
+4. **Persistence AND delta-from-own-baseline are both required.** Magnitude alone
+   ranks a healthy transient first; absolute level alone fires on the negative
+   control. Both measured, both failures caught by gates.
+5. **Substrate A and B share no join key.** Attribution is *plausible cause from
+   the same cluster*, never *the cause of this worker's problem*. Five enforcement
+   layers, one of them structural (Substrate B tools cannot accept a rank).
+
+---
+
+## Progress
+
+| Phase | Status |
+|---|---|
+| 0 Validation gate | done (passed on run #2) |
+| 1 Detection engine | done |
+| 2 Benchmark | done |
+| 3 Attribution (Substrate B) | done |
+| 4 AI agent | done |
+| 5 Cost + runbook | done |
+| 6 API + orchestrator | done |
+| 7 Frontend console | done |
+| **8 Demo prep** | **not started — current phase** |
+
+`make check` green. ~294 backend + 27 frontend tests.
+
+---
+
+## Measured numbers that matter
+
+- **job_1 worker 0**: baseline +5.64%, post-baseline ~+8.2%, delta clears the 5.0pp
+  trigger by **0.66pp**, run of **exactly 3** windows against 3 required. Marginal
+  twice over. TTD 360s.
+- **job_1 worker 1**: peaks +14.7% for ONE window while healthy. Correctly ignored.
+- **job_2 worker 5**: ~+8.5% for the entire run, never changes. Correctly ignored.
+  This is the case that failed V-02 under the old absolute-level rule.
+- **Benchmark**: threshold baseline (per-job hindsight oracle) fires 46 times on
+  the control job, we fire 0. No threshold isolates worker 0, including with
+  hindsight.
+- **Agent calibration**: mean confidence 0.50 against 60% accuracy (3/5 runs reach
+  `silent_straggler`). Meets the ±0.15 target. The dissents are reasoned, not
+  confused.
+- **Live agent latency**: 63s (budget was 30s, row stays red; demo uses the
+  recorded fixture).
+- **Own headline stat**: 22.5% of completed tasks in the trace failed.
+- **Substrate B**: 166,515 usable cohorts vs 500 required.
+
+---
+
+## Config values (all measured, do not tune by feel)
+
+```
+straggler_delta_pct          5.0    primary rule, pp above own baseline
+straggler_baseline_windows   5      600s = 20% of job_1
+straggler_persistence_windows 3
+straggler_min_divergence_pct 8.0    sanity gate only
+loud_transient_multiplier    1.5
+window_size_s                120    non-overlapping (stride == size)
+min_ranks_for_cohort         4
+```
+
+---
+
+## Key documents
+
+Read `docs/README.md` first — it is the index and names which doc owns which
+decision, plus a superseded list.
+
+Most load-bearing: `VALIDATION_REPORT.md`, `DECISIONS.md` (D-01…D-24),
+`SYSTEM_DESIGN.md`, `IMPLEMENTATION_ROADMAP.md`, `DEMO_PLAN.md`.
+
+---
+
+## Open items
+
+**Blocking nothing but unresolved:**
+- **B-01 lablab rules on pre-existing work.** Repo scaffolded ~5 weeks early.
+  Never checked. Risk is lower than it was — the project serves scholarship and
+  portfolio regardless — but still worth confirming.
+- **B-07 GPU-hour price.** Never cited. Meter renders GPU-hours, not dollars, as a
+  result. That is the correct call.
+- **V-04 CoV corpus**: 76 of 100 jobs show sustained episodes at z>2.0. Suspiciously
+  high. Sweep z ∈ {2, 2.5, 3, 3.5} before using that corpus for headline rates.
+- `test-fast` is 47s against a documented 10s budget. Reported, not hidden.
+- npm: 1 high / 1 moderate dev-tree vulnerability. Only fix is vite 5→8. Documented.
+
+**Recurring pattern worth watching:** six tests have been found passing for the
+wrong reason (vacuous asserts, bare `raises(Exception)`, live calls in an offline
+test, files silently not collecting, `all([])` on an empty list). Two AST guards
+now sit in the gate. For any test guarding a *silent* failure, ask "what would
+make this fail?"
+
+---
+
+## Immediate next step
+
+**A UI fix prompt was issued and not yet reported back.** Three bugs found in a
+visual review of job_4 at DIAGNOSING, 1920×1080:
+
+1. DIAGNOSIS text clipped mid-sentence, overlapped by WASTED CAPACITY, nothing
+   scrolls. The agent's reasoning is unreadable.
+2. RUNBOOK reads "awaiting diagnosis" while a diagnosis is displayed.
+3. EVIDENCE panel not visible at all in that state.
+
+**And the human still needs to click `job_1` (2nd button, top row), let it run to
+detection, and screenshot the moment worker 0 lights up.** That reveal has never
+been seen by a human. It is the gating item for Phase 8.
+
+After that: Phase 8 (D-01…D-07) — `make demo` offline and deterministic, backup
+video, metrics slide from `make bench`, ≤6-slide deck, README verified on a clean
+clone, submit two hours early.
+
+---
+
+## Standing instructions for Claude Code
+
+- Commit per task, message format `T-12: <imperative>` with a body explaining WHY.
+- Verification steps **unchained** — `;` and `| tail` have swallowed failures three
+  times.
+- Tick the task in `IMPLEMENTATION_ROADMAP.md` in the same commit.
+- Never commit `bench/results/*.json`, `data/`, or `.env`.
+- A task is done when `make check` is green AND its feature's criteria in
+  `FEATURES.md` pass.

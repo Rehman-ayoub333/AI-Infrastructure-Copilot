@@ -44,7 +44,16 @@ export function Panel({ label, meta, accent, className, bodyClassName, children 
         </h2>
         {meta ? <div className="font-mono text-[11px] text-fg-tertiary">{meta}</div> : null}
       </header>
-      <div className={cn("min-h-0 flex-1 px-3 pb-3", bodyClassName)}>{children}</div>
+      {/* `overflow-hidden` IS LOad-BEARING, not tidiness.
+          Without it a panel's content escapes its own border and paints over
+          the panel below. MEASURED at 1920x1080 on job_4: the diagnosis
+          explanation ran under WASTED CAPACITY and was cut mid-sentence, with
+          no scrollbar anywhere -- the agent's reasoning, the most important
+          text on the screen, unreadable. A flex child shrinks; its overflowing
+          CONTENT does not, unless you say so. */}
+      <div className={cn("min-h-0 flex-1 overflow-hidden px-3 pb-3", bodyClassName)}>
+        {children}
+      </div>
     </section>
   );
 }

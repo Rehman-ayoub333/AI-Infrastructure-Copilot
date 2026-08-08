@@ -198,3 +198,83 @@ describe("job_2 — the negative control", () => {
     }
   });
 });
+
+/**
+ * Regression tests for three bugs found reviewing job_4 at DIAGNOSING, 1920x1080.
+ *
+ * All three were invisible to the existing suite because they were LAYOUT and
+ * COPY failures on a state no test stopped in: every other test plays the whole
+ * stream to completion, where the runbook has arrived and the panels have
+ * settled. Stopping mid-run is what exposed them.
+ */
+describe("the DIAGNOSING state — where the layout bugs lived", () => {
+  /** Play job_1 up to and including the diagnosis, and stop there. */
+  function playToDiagnosis() {
+    const all = job1 as unknown as Envelope[];
+    const upTo = all.findIndex((e) => e.type === "diagnosis");
+    expect(upTo).toBeGreaterThan(-1);
+    playAll(all.slice(0, upTo + 1));
+  }
+
+  it("BUG 2: never says 'awaiting diagnosis' while a diagnosis is on screen", async () => {
+    await mount();
+    playToDiagnosis();
+
+    // The diagnosis IS displayed...
+    expect(screen.getByText(/SILENT STRAGGLER/i)).toBeDefined();
+    // ...so the runbook panel must not claim to be waiting for it.
+    expect(screen.queryByText(/awaiting diagnosis/i)).toBeNull();
+  });
+
+  it("BUG 3: the evidence chain is present in the DIAGNOSING state", async () => {
+    // It was pushed off-screen entirely by a long verdict. The evidence chain
+    // is the answer to "is this just a wrapper?" and cannot be the thing that
+    // gets squeezed out.
+    await mount();
+    playToDiagnosis();
+
+    const panel = screen.getByText("Diagnosis").closest("section") as HTMLElement;
+    expect(within(panel).getByText("Evidence")).toBeDefined();
+    // ...with real entries, not just the heading.
+    expect(within(panel).getAllByText(/get_worker_baseline|compare_workers/).length).toBeGreaterThan(0);
+  });
+
+  it("BUG 1: the FULL explanation is in the DOM, not truncated", async () => {
+    // The bug cut it mid-sentence with no scrollbar. The fix is a scroll
+    // region, so the assertion is that the whole string is present and its
+    // container can scroll.
+    await mount();
+    playToDiagnosis();
+
+    const all = job1 as unknown as Envelope[];
+    const diagnosis = all.find((e) => e.type === "diagnosis")!.payload as { explanation: string };
+
+    const node = screen.getByText(diagnosis.explanation);
+    expect(node.textContent).toBe(diagnosis.explanation);
+
+    const scroller = node.closest(".overflow-y-auto");
+    expect(scroller).not.toBeNull();
+  });
+
+  it("every panel body clips its own content so none can paint over another", () => {
+    // The root cause of bugs 1 and 3: a flex child shrinks, its overflowing
+    // CONTENT does not. Without this the diagnosis text ran under WASTED
+    // CAPACITY.
+    render(<App />);
+    for (const section of document.querySelectorAll("section")) {
+      const body = section.lastElementChild as HTMLElement;
+      expect(body.className).toMatch(/overflow-(hidden|y-auto)/);
+    }
+  });
+
+  it("keeps the contract-mandated chips visible once cost arrives", async () => {
+    // CostMeter's min-height was smaller than its own content, so ESTIMATED and
+    // the no-price note were the first things clipped -- both mandatory.
+    await mount();
+    playAll(job1 as unknown as Envelope[]);
+
+    const panel = screen.getByText("Wasted capacity").closest("section") as HTMLElement;
+    expect(within(panel).getByText(/estimated/i)).toBeDefined();
+    expect(within(panel).getByText(/no gpu-hour price is cited/i)).toBeDefined();
+  });
+});

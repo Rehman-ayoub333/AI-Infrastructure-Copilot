@@ -38,9 +38,7 @@ async def dump(job: str) -> list[dict]:
     settings = get_settings()
     store = Store(":memory:")
     try:
-        orchestrator = RunOrchestrator(
-            store, settings, provider=RecordedDiagnosisProvider()
-        )
+        orchestrator = RunOrchestrator(store, settings, provider=RecordedDiagnosisProvider())
         return [
             envelope.model_dump(mode="json")
             async for envelope in orchestrator.run(job, speed=60.0, pace=False)

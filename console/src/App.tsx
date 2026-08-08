@@ -86,7 +86,16 @@ export default function App() {
           </div>
         </div>
 
-        {/* right column */}
+        {/* right column
+            WEIGHTED 3:2, not evenly split. DiagnosisPanel carries unbounded
+            model prose plus the evidence chain; RunbookPanel carries three or
+            four fixed-size steps. An even split starved the one that needed the
+            room and left slack in the one that did not.
+
+            CostMeter is shrink-0 with a real floor: at min-h-[132px] its own
+            content (56px hero + three rows) did not fit, so the ESTIMATED chip
+            and the no-price note were the first things clipped -- and both are
+            contract-mandated to be visible. */}
         <div className="flex min-h-0 flex-col gap-3">
           <DiagnosisPanel />
           <CostMeter />

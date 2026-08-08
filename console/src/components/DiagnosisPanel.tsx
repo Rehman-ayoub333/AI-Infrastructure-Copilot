@@ -48,11 +48,23 @@ export function DiagnosisPanel() {
           </span>
         ) : null
       }
-      className="min-h-0 flex-1"
+      className="min-h-0 flex-[3]"
       bodyClassName="flex min-h-0 flex-col"
     >
+      {/* ── SCROLLABLE NARRATIVE ────────────────────────────────────────────
+          The verdict, the explanation and the ruled-out alternatives share one
+          scroll region. They are unbounded text: the model writes 300-800
+          characters of explanation plus three or four alternatives, and job_4's
+          run produced more than either. Previously they simply overflowed the
+          panel, were painted over by the panel below, and cut mid-sentence with
+          no way to read the rest.
+
+          Scrolling here is a deliberate amendment to FRONTEND_DESIGN section 6,
+          which said only EvidenceChain scrolls. Losing the end of the agent's
+          reasoning is far worse than a second scrollbar. */}
+      <div className="min-h-0 flex-[3] overflow-y-auto pr-1">
       {diagnosis === null ? (
-        <div className="flex flex-1 items-center font-mono text-[12px] text-fg-tertiary">
+        <div className="flex items-center font-mono text-[12px] text-fg-tertiary">
           {reasoning ? "reasoning…" : "monitoring"}
         </div>
       ) : (
@@ -101,8 +113,22 @@ export function DiagnosisPanel() {
           ) : null}
         </>
       )}
+      </div>
 
-      <div className="mt-3 flex min-h-0 flex-1 flex-col border-t border-hairline pt-2">
+      {/* ── EVIDENCE, WITH A GUARANTEED FLOOR ───────────────────────────────
+          `shrink-0` and a min-height, because this is the panel that answers
+          "is this just a wrapper?" and it must never be the thing that gets
+          squeezed out. It was: a long verdict pushed the whole chain off the
+          bottom of the screen on job_4, so the single most convincing element
+          in the console was invisible in the state a reviewer was looking at.
+
+          Sized by FLEX WEIGHT (2 against the narrative's 3) rather than a
+          percentage max-height: a percentage resolves against the containing
+          block only when that block's height is definite, and this one is a
+          flex item inside a flex item inside a grid cell. Proportional weights
+          need no such assumption, and the min-height still guarantees the floor
+          when the viewport is short. */}
+      <div className="mt-3 flex min-h-[132px] flex-[2] flex-col border-t border-hairline pt-2">
         <h3 className="mb-1 shrink-0 text-[12px] tracking-wide text-fg-secondary uppercase">
           Evidence
         </h3>

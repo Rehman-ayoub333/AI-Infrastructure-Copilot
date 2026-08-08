@@ -227,7 +227,15 @@ class RunOrchestrator:
             # is what "off-loop" actually buys: SAMPLE envelopes above kept
             # flowing for the full 63 s the model took, so the chart never
             # froze. Awaiting here instead would have stalled it.
-            if diag_task is not None and diag_task.done() and diagnosis is None:
+            # `anomaly is not None` is redundant at runtime -- diag_task only
+            # exists once an anomaly fired -- but it is the condition that makes
+            # that invariant checkable rather than assumed.
+            if (
+                diag_task is not None
+                and diag_task.done()
+                and diagnosis is None
+                and anomaly is not None
+            ):
                 diagnosis = diag_task.result()
                 bound.warning(
                     "diagnosis",
@@ -240,6 +248,28 @@ class RunOrchestrator:
                 )
                 yield self._envelope(
                     EventType.DIAGNOSIS, tick_ts, diagnosis.model_dump(mode="json")
+                )
+
+                # ---- THE RUNBOOK FOLLOWS IMMEDIATELY -----------------------
+                # It used to be emitted in REPORTING, after the sample stream
+                # finished. MEASURED on job_1: DIAGNOSIS lands at envelope 105
+                # and the stream does not end until 314 -- roughly 20 s of wall
+                # clock at speed 60 during which the console showed a completed
+                # diagnosis above a panel reading "awaiting diagnosis". A
+                # visible self-contradiction destroys trust in everything else
+                # on screen, and it was worse on longer jobs.
+                #
+                # Nothing justified the wait: build_runbook needs the diagnosis
+                # and the cost, both of which exist right here. GROUND_TRUTH
+                # still waits for the end -- that one IS the reveal.
+                self.phase = RunPhase.REPORTING
+                yield self._phase_envelope(RunPhase.REPORTING, tick_ts, 0, 0)
+                impact = compute_impact(anomaly, len(ranks), tick_ts, self.settings)
+                yield self._envelope(EventType.COST, tick_ts, impact.model_dump(mode="json"))
+                yield self._envelope(
+                    EventType.RUNBOOK,
+                    tick_ts,
+                    build_runbook(diagnosis, impact, job_id).model_dump(mode="json"),
                 )
 
             for window in self._closed_windows(pipeline, batch):
@@ -327,17 +357,28 @@ class RunOrchestrator:
                 outlasted_stream=True,
             )
             yield self._envelope(EventType.DIAGNOSIS, end_ts, diagnosis.model_dump(mode="json"))
+
+            # Same pair as the in-loop path. Emitted here only when the model
+            # outlasted the stream, so the runbook never appears twice.
+            self.phase = RunPhase.REPORTING
+            yield self._phase_envelope(RunPhase.REPORTING, end_ts, 0, 0)
+            impact = compute_impact(anomaly, len(ranks), end_ts, self.settings)
+            yield self._envelope(EventType.COST, end_ts, impact.model_dump(mode="json"))
+            yield self._envelope(
+                EventType.RUNBOOK,
+                end_ts,
+                build_runbook(diagnosis, impact, job_id).model_dump(mode="json"),
+            )
         assert diagnosis is not None  # both branches above populate it
 
-        # ---- REPORTING -----------------------------------------------------
-        self.phase = RunPhase.REPORTING
-        yield self._phase_envelope(RunPhase.REPORTING, anomaly.detected_ts, 0, 0)
-
-        impact = compute_impact(anomaly, len(ranks), end_ts, self.settings)
-        yield self._envelope(EventType.COST, end_ts, impact.model_dump(mode="json"))
-
-        runbook = build_runbook(diagnosis, impact, job_id)
-        yield self._envelope(EventType.RUNBOOK, end_ts, runbook.model_dump(mode="json"))
+        # A FINAL COST TICK, because the meter must land on the run's true
+        # total. The in-loop emission was taken at the tick the diagnosis
+        # arrived; waste kept accruing for the rest of the stream.
+        yield self._envelope(
+            EventType.COST,
+            end_ts,
+            compute_impact(anomaly, len(ranks), end_ts, self.settings).model_dump(mode="json"),
+        )
 
         # GROUND_TRUTH LAST, AND ONLY HERE. The reveal is that the agent's
         # answer arrives BEFORE the confirmation. Moving this line above the

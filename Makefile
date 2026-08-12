@@ -28,19 +28,14 @@ help: ## Show this help
 $(VENV):
 	$(PY) -m venv $(VENV)
 
+# ONE setup workflow, in a script rather than in recipe lines. `make` is absent
+# on a default Windows install -- including on this project's demo machine -- so
+# a README whose first instruction is `make setup` cannot be verified there.
+# scripts/setup.sh needs only bash and python, and this target calls it so the
+# two paths cannot drift apart.
 .PHONY: setup
-setup: $(VENV) ## Install all deps, create data dirs, build Substrate B attribution
-	$(BIN)/pip install -U pip
-	$(BIN)/pip install -e ".[dev]"
-	mkdir -p data/raw data/processed data/parquet bench/results
-	cd console && npm install
-	@echo ""
-	@echo "Building Substrate B attribution (one time, a few minutes)."
-	@echo "Skipped automatically if the cluster trace is not present -- attribution"
-	@echo "is optional and everything else runs without it."
-	$(BIN)/python -m copilot.attribution.build
-	@echo ""
-	@echo "Setup complete. Next: cp .env.example .env && make check"
+setup: ## Install all deps, create data dirs, check the dataset is present
+	bash scripts/setup.sh
 
 .PHONY: attribution
 attribution: ## Build Substrate B attribution (one time, ~3 min). Included in `make setup`.
@@ -52,13 +47,22 @@ validate: ## PHASE 0 -- V-01..V-05. Run BEFORE writing any detector code.
 
 CLUSTERDATA ?= ../clusterdata
 
+# `make data` and `make data-synthetic` are DELETED, not broken-and-kept. They
+# invoked copilot.replay.fetch, which has been a docstring saying "REMOVED --
+# nothing to download" since the dataset turned out to already be local. The
+# README told a new user to run one of them; it would have failed on the first
+# command of the quickstart. Nothing is synthetic in this project any more --
+# that was the era the stale TTD claims came from too.
 .PHONY: data
-data: ## Download and prepare all trace datasets into data/
-	$(BIN)/python -m copilot.replay.fetch --all
-
-.PHONY: data-synthetic
-data-synthetic: ## Generate synthetic traces only (no download, always works)
-	$(BIN)/python -m copilot.replay.fetch --synthetic
+data: ## Where the trace comes from (it is not downloaded by us)
+	@echo ""
+	@echo "  There is nothing to download. Substrate A is four small CSVs in"
+	@echo "  Alibaba's public trace repo; clone it as a sibling of this repo:"
+	@echo ""
+	@echo "      git clone --depth 1 https://github.com/alibaba/clusterdata.git $(CLUSTERDATA)"
+	@echo ""
+	@echo "  Then point COPILOT_CLUSTERDATA_DIR at it if it is not ../clusterdata."
+	@echo ""
 
 # ---------------------------------------------------------------- quality
 

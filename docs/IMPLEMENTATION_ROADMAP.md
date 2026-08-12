@@ -211,6 +211,18 @@ Phase 4 risk and it is not something tests can retire.
 | `make bench` died with `UnicodeEncodeError` on a cp1252 console | the report was only ever run through a pipe |
 | structlog wrote ISO-timestamped JSON to **stdout**, which no deterministic run can survive | nothing captured stdout |
 
+**D-05 found two more, both in the quickstart itself:** `make data-synthetic` was step 4 of five
+and invoked a module that has been a "REMOVED" docstring for weeks, and `make setup` was step 2
+on a machine where `make` does not exist. Setup now lives in `scripts/setup.sh`; both data
+targets are deleted.
+
+**PHASE 8 COMPLETE except D-02**, which needs a screen, a human and a voice. Everything that
+could be prepared for it is: `demo/RECORDING_GUIDE.md` has the shot list, the capture settings,
+the four sentences that must be said aloud, and the fallback if the console misbehaves mid-take.
+
+`scripts/preflight.sh` now runs **13 checks with 0 PENDING**, and names the four things only a
+human can confirm rather than ticking them silently.
+
 ---
 
 ## Effort summary

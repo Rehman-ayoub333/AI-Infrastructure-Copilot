@@ -4,9 +4,10 @@
 # Run this the morning of the demo. Every check maps to a failure that has ended
 # someone's hackathon.
 #
-# Checks marked PENDING belong to phases not yet built. They report their state
-# rather than passing silently -- a checklist that reports PASS for a thing it
-# never checked is worse than no checklist.
+# THERE ARE NO `PENDING` CHECKS LEFT (D-06). Four of them used to stand in for
+# Phase 8 work, and a checklist that reports PENDING for the thing you are about
+# to do on stage is a checklist you stop reading. They now either run or they
+# say plainly that a human has to do them.
 
 set -uo pipefail
 
@@ -17,17 +18,18 @@ if [ -x .venv/Scripts/python.exe ]; then
 elif [ -x .venv/bin/python ]; then
     PY=.venv/bin/python
 else
-    echo "FAIL  no virtualenv -- run 'make setup' first"
+    echo "FAIL  no virtualenv -- run 'bash scripts/setup.sh' first"
     exit 1
 fi
 
 FAILURES=0
-PENDING=0
+WARNINGS=0
+HUMAN=0
 
-pass() { printf '  \033[32mPASS\033[0m  %s\n' "$1"; }
-fail() { printf '  \033[31mFAIL\033[0m  %s\n' "$1"; FAILURES=$((FAILURES + 1)); }
-warn() { printf '  \033[33mWARN\033[0m  %s\n' "$1"; }
-todo() { printf '  \033[90mPENDING\033[0m  %s\n' "$1"; PENDING=$((PENDING + 1)); }
+pass()  { printf '  \033[32mPASS\033[0m  %s\n' "$1"; }
+fail()  { printf '  \033[31mFAIL\033[0m  %s\n' "$1"; FAILURES=$((FAILURES + 1)); }
+warn()  { printf '  \033[33mWARN\033[0m  %s\n' "$1"; WARNINGS=$((WARNINGS + 1)); }
+human() { printf '  \033[36mHUMAN\033[0m %s\n' "$1"; HUMAN=$((HUMAN + 1)); }
 
 echo ""
 echo "PRE-DEMO CHECKLIST"
@@ -45,6 +47,12 @@ if $PY -m ruff check src tests >/dev/null 2>&1; then
     pass "lint is clean"
 else
     fail "lint is dirty -- run 'make fmt'"
+fi
+
+if $PY -m mypy src >/dev/null 2>&1; then
+    pass "typecheck is clean"
+else
+    fail "mypy is red -- run 'make types'"
 fi
 
 # ------------------------------------------------------- 2. phase 0 gate
@@ -79,6 +87,12 @@ else
     warn "no benchmark results -- run 'make bench'"
 fi
 
+if [ -f demo/slides/metrics.txt ] && grep -qF "NO — even with hindsight" demo/slides/metrics.txt; then
+    pass "metrics slide present and still shows the hindsight-oracle result"
+else
+    fail "metrics slide missing or stale -- run 'make metrics'"
+fi
+
 # --------------------------------------------------- 5. substrate B (OPTIONAL)
 echo ""
 echo "Substrate B attribution (OPTIONAL -- demo runs without it)"
@@ -104,19 +118,67 @@ else
     warn "  This is a supported state, not a failure. Build it with 'make attribution'."
 fi
 
-# ------------------------------------------------------------ 6. later phases
+# ------------------------------------------------------------------ 6. demo
 echo ""
 echo "Demo"
-todo "make demo deterministic across two runs (D-01)"
-todo "make demo with COPILOT_AGENT_ENABLED=false, the offline path (D-01)"
-todo "backup demo video at demo/backup.mp4 (D-02)"
-todo "console builds (Phase 7)"
+
+# The recording is what makes the demo offline. Check it LOADS, not that the
+# file exists -- an unreadable recording silently falls back to the live path,
+# which is the one thing the demo must never do without saying so.
+if $PY -c "
+import sys
+from copilot.orchestrator.providers import RecordedDiagnosisProvider
+sys.exit(0 if RecordedDiagnosisProvider().available else 1)
+" >/dev/null 2>&1; then
+    pass "recorded agent run loads (demo/recorded_run_job_1_worker_0.json)"
+else
+    fail "recording missing or unreadable -- the demo would fall back to a LIVE call"
+fi
+
+# D-01, the whole claim: three identical runs, sealed offline. ~25s unpaced.
+if bash scripts/check_determinism.sh >/dev/null 2>&1; then
+    pass "make demo: 3 consecutive runs byte-identical, socket layer sealed"
+else
+    fail "make demo is NOT deterministic or NOT offline -- run 'make demo-determinism'"
+fi
+
+if [ -d console/node_modules ]; then
+    if (cd console && npm run build >/dev/null 2>&1); then
+        pass "console builds"
+    else
+        fail "console build is broken -- the operator console is the demo"
+    fi
+else
+    warn "console/node_modules absent -- skipping the build check. Run 'bash scripts/setup.sh'."
+fi
+
+# ------------------------------------------------------- 7. human-only checks
+#
+# These cannot be automated from inside the process that would have to cheat to
+# pass them. Naming them is the point: an unchecked box is information, a box
+# quietly ticked by a script that could not check it is a lie.
+echo ""
+echo "Human checks -- nothing below can be verified from in here"
+if [ -f demo/backup.mp4 ]; then
+    pass "backup video present at demo/backup.mp4"
+else
+    human "record the backup video (D-02) -- see demo/RECORDING_GUIDE.md"
+fi
+
+if [ -f demo/reveal.mp4 ]; then
+    pass "20-second reveal clip present at demo/reveal.mp4"
+else
+    human "record the 20s reveal clip (D-02) -- see demo/RECORDING_GUIDE.md"
+fi
+
+human "disable the network ADAPTER and run 'make demo-offline' once, by hand"
+human "rehearse aloud with a timer, three times, under 3:00"
 
 # ------------------------------------------------------------------ summary
 echo ""
 if [ "$FAILURES" -gt 0 ]; then
-    echo "PREFLIGHT FAILED: $FAILURES blocking issue(s), $PENDING pending."
+    echo "PREFLIGHT FAILED: $FAILURES blocking issue(s), $WARNINGS warning(s), $HUMAN human check(s)."
     exit 1
 fi
-echo "Preflight passed. $PENDING check(s) pending on unbuilt phases."
+echo "Preflight passed. $WARNINGS warning(s), $HUMAN check(s) only a human can do."
 exit 0

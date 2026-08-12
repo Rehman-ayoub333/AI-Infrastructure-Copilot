@@ -62,9 +62,14 @@ Any change contradicting one of these needs new measurement, not a new argument.
 | 5 Cost + runbook | done |
 | 6 API + orchestrator | done |
 | 7 Frontend console | done |
-| **8 Demo prep** | **not started — current phase** |
+| **8 Demo prep** | **done except D-02 (the video, needs a human)** |
 
-`make check` green. ~294 backend + 27 frontend tests.
+`make check` green. **316 backend** + 27 frontend tests.
+
+**Phase 8 built `make demo`, which had never existed** — `src/copilot/demo.py` was a stub that
+raised `NotImplementedError("T-43")`, so item one on the definition of done had never run.
+Measured now: 105 s paced, three runs byte-identical (digest `af18e7343b583aa5`, 643 envelopes),
+socket layer sealed, exit code on every failure path.
 
 ---
 
@@ -153,20 +158,35 @@ detector's `anomaly_class` (SILENT STRAGGLER) as headline with the agent's cause
 on a separate line — it was rendering "NONE" in hero type; BaselinePanel gained a
 run-length column; all 10 workers now fit.
 
-**Measured, use on stage:** r0 delta +4.4pp with run **3/3** (flagged); r1 delta
-+5.0pp with run **2/3** (not flagged). r1 has the LARGER delta and got within one
-window of firing — that contrast is the persistence argument in one line.
+**Measured, use on stage — CORRECTED at D-04.** The pair previously recorded here
+(r0 +4.4pp / r1 +5.0pp) was read off the live console at one instant; the panel
+computes delta against the latest sample, so it is not reproducible from a run.
+Re-derived from the detector:
+
+- at the window where r0 fired (t=840–960): **r0 +6.61pp, r1 +6.98pp**
+- peak over the whole run: **r0 +8.71pp, r1 +12.80pp**
+- longest run: **r0 3/3 (flagged), r1 2/3 (not flagged)**
+
+r1 has the larger delta on both measures and got within one window of firing.
+That contrast is the persistence argument in one line, and it is now measurable.
 
 **Known limitation, decided not to fix:** at 1440×900 the explanation shows 3 of
 11 lines before scrolling (7 of 8 at 1920×1080). Demo target is a 1080p
 projector. The only lever is CostMeter's 196px floor, which would cost the
 contract-mandated no-price note. Not worth it.
 
-**Next: Phase 8 (D-01…D-07).**
+**Phase 8 is done except D-02.** `make demo` exists and is deterministic; the
+deck is `demo/DECK.md`; the metrics slide is generated, never retyped; the README
+was verified on a real clean clone; `scripts/preflight.sh` passes with 0 PENDING.
 
-After that: Phase 8 (D-01…D-07) — `make demo` offline and deterministic, backup
-video, metrics slide from `make bench`, ≤6-slide deck, README verified on a clean
-clone, submit two hours early.
+**Next, and all of it needs a human:**
+
+1. Record `demo/backup.mp4` and `demo/reveal.mp4` — `demo/RECORDING_GUIDE.md`.
+2. Disable the network **adapter** and run `make demo-offline` once by hand.
+   The in-process seal is not the same claim and is not presented as one.
+3. Rehearse aloud with a timer, three times, under 3:00.
+4. **Confirm B-01** (lablab rules on pre-existing work). Still unresolved.
+5. Submit two hours early — `demo/SUBMISSION.md` is the checklist.
 
 ---
 

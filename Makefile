@@ -131,6 +131,10 @@ demo-live: ## The demo calling the real model. Needs a network; NOT deterministi
 demo-determinism: ## D-01: three consecutive runs, diffed. Must be identical.
 	bash scripts/check_determinism.sh
 
+.PHONY: metrics
+metrics: ## D-03: regenerate the metrics slide from `make bench`, verbatim.
+	bash scripts/capture_metrics.sh
+
 .PHONY: preflight
 preflight: ## Pre-demo checklist. Run the morning of.
 	bash scripts/preflight.sh

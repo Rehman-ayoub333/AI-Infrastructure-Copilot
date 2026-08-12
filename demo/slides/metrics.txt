@@ -1,0 +1,45 @@
+
+  DETECTION BENCHMARK — Alibaba cluster-trace-gpu-v2020, mini-batch-time
+  19 derived labels (13 silent, 6 loud) across 4 jobs · control = job_2
+
+                                   │ Threshold (per-job BEST)│      Copilot      
+────────────────────────────────────┼─────────────────────────┼───────────────────
+ False positives on job_2 (control)│     46  (deployable)    │         0         
+ Isolates job_1 w0 (the hero)?     │ NO — even with hindsight│        yes        
+ SILENT detection rate  [1]        │       15.4%  (2/13)     │  100.0%  (13/13)  
+ LOUD   detection rate             │       16.7%  (1/6)      │   100.0%  (6/6)   
+ Culprit accuracy                  │         3 named         │      19 named     
+ Fault class accuracy              │           N/A           │        100%       
+ Median TTD (silent)  [2]          │           6 s           │       360 s       
+────────────────────────────────────┼─────────────────────────┼───────────────────
+  Secondary — single GLOBAL threshold (best=820), the only variant deployable in practice:
+      SILENT 15.4%  (2/13) · LOUD 16.7%  (1/6) · 46 false positives on job_2
+
+  HOW TO READ THIS
+  • The baseline column is a PER-JOB ORACLE: each job gets the threshold that scores
+    best on THAT JOB'S OWN LABELS, swept 400-900 step 20, ties broken in
+    its favour. NOBODY CAN DO THIS IN PRODUCTION — you cannot tune to an incident you
+    have not seen. We hand the baseline that advantage deliberately, because beating
+    a badly-tuned baseline proves nothing.
+  [1] TTD and control FPs above come from the DEPLOYABLE global threshold; the oracle's
+      control figure (9) requires having known job_2 was clean in advance.
+  • CONCEDED: the baseline detects job_1-w6-1811-loud, job_3-w6-2160-silent, job_3-w7-2160-silent — and it is right to. We detect these too
+    and claim no credit for them. A threshold is the correct tool for a 2x spike.
+  • Our silent rate is ~100% BY CONSTRUCTION — labels were derived by the algorithm being scored.
+    The evidence is the GAP, the README cross-check, and the control column.
+  • README cross-check (independent of our algorithm): agrees on 4/4 jobs, 0 disagreements.
+  • Corpus is small and skewed: job_1=2  job_2=0  job_3=2  job_4=15 — job_4 dominates. Read the per-class rows, not a blended rate.
+  [2] TTD: the threshold is FASTER, and only on the cases it detects. It fires on a SINGLE
+      sample, so it alerts within seconds — and that same property is what produces 46
+      false alarms on the control. We require 3 consecutive 120s windows, which costs us 360s
+      and buys 0 false positives. Speed and specificity trade off; this is the trade we chose.
+
+  COULD A BETTER-TUNED THRESHOLD HAVE CAUGHT THEM?
+  Per-job thresholds chosen with hindsight from each job's own labels — impossible in production:
+    job_1: best thr=860  silent labels [0] → MISSES [0]
+    job_3: best thr=820  silent labels [6, 7] → catches all
+    job_4: best thr=400  silent labels [0, 5, 6, 7, 8] → MISSES [0, 5, 6, 7, 8]
+  job_1 worker 0 — the demo hero — is missed even with hindsight tuning.
+
+  Reproduce: make validate && make bench · git 730b999b6f03 · window 120s · delta 5.0pp · persistence 3 · baseline 5w
+

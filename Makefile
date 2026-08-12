@@ -116,12 +116,20 @@ bench: ## Run benchmark harness vs. threshold baseline
 	$(BIN)/python -m copilot.bench.report bench/results/latest.json
 
 .PHONY: demo
-demo: ## The exact demo sequence, deterministic
+demo: ## The exact demo sequence, deterministic, offline. ~105s.
 	$(BIN)/python -m copilot.demo --seed 1337
 
 .PHONY: demo-offline
-demo-offline: ## The demo with the agent forced offline. REHEARSE THIS.
-	COPILOT_AGENT_ENABLED=false $(BIN)/python -m copilot.demo --seed 1337
+demo-offline: ## The demo with the SOCKET LAYER SEALED. REHEARSE THIS.
+	$(BIN)/python -m copilot.demo --seed 1337 --assert-offline
+
+.PHONY: demo-live
+demo-live: ## The demo calling the real model. Needs a network; NOT deterministic.
+	$(BIN)/python -m copilot.demo --seed 1337 --live
+
+.PHONY: demo-determinism
+demo-determinism: ## D-01: three consecutive runs, diffed. Must be identical.
+	bash scripts/check_determinism.sh
 
 .PHONY: preflight
 preflight: ## Pre-demo checklist. Run the morning of.

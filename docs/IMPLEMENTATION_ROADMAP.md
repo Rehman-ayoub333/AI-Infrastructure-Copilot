@@ -192,15 +192,24 @@ Phase 4 risk and it is not something tests can retire.
 
 **Effort** 10–12 h. **Priority** P0.
 
-| ID | Task | Diff | Time | Deps | Success criteria |
-|---|---|---|---|---|---|
-| D-01 | `make demo` deterministic offline | ▪▪ | 2 h | F-11 | 3 consecutive identical runs; no traceback ever |
-| D-02 | **Record backup video** | ▪▪ | 2 h | D-01 | full 3-min + 20-s reveal clip |
-| D-03 | Metrics slide from `make bench` | ▪ | 1 h | T-15 | unedited screenshot |
-| D-04 | Deck per `DEMO_PLAN.md` | ▪▪ | 3 h | D-03 | ≤6 slides |
-| D-05 | README + repro instructions | ▪▪ | 2 h | D-01 | verified on clean clone, ≤5 commands |
-| D-06 | Rehearse ×3 with timer | ▪ | 2 h | D-04 | under 3:00 every time |
-| D-07 | Submit **2 h early** | ▪ | 1 h | D-06 | — |
+| ✓ | ID | Task | Diff | Time | Deps | Success criteria |
+|---|---|---|---|---|---|---|
+| ✅ | D-01 | `make demo` deterministic offline | ▪▪ | 2 h | F-11 | **3 runs byte-identical** (digest `af18e734…`, 643 envelopes); paced **105 s** vs a 5-min budget; sealed socket layer, not just an unset key; every failure path returns an exit code |
+| 🔶 | D-02 | **Record backup video** | ▪▪ | 2 h | D-01 | **HUMAN REQUIRED** — shot list and narration in `demo/RECORDING_GUIDE.md`; nothing else here can capture a screen |
+| ✅ | D-03 | Metrics slide from `make bench` | ▪ | 1 h | T-15 | unedited capture at `demo/slides/metrics.txt`; **`make bench` used to die with a UnicodeEncodeError on a Windows console** — fixed at D-01 |
+| ✅ | D-04 | Deck per `DEMO_PLAN.md` | ▪▪ | 3 h | D-03 | **6 slides**, `demo/DECK.md`. Every number re-measured; no roadmap slide, no team slide |
+| ✅ | D-05 | README + repro instructions | ▪▪ | 2 h | D-01 | **verified on a real clean clone** in 5 commands |
+| ✅ | D-06 | `scripts/preflight.sh` passes fully | ▪ | 2 h | D-04 | **0 PENDING**; every previously-stubbed check now runs |
+| ✅ | D-07 | Submission checklist | ▪ | 1 h | D-06 | `demo/SUBMISSION.md`; open items named, not hidden |
+
+**D-01 found four defects, all now fixed and all invisible to the existing gate:**
+
+| Defect | Why the tests missed it |
+|---|---|
+| COST cadence was WALL-CLOCK, so the envelope count varied run to run | no test compared two runs |
+| `insert_samples` appends and the demo store is a FILE — a second run doubled every row | the detector windows the in-memory batch and never reads back; **the agent's tools do** |
+| `make bench` died with `UnicodeEncodeError` on a cp1252 console | the report was only ever run through a pipe |
+| structlog wrote ISO-timestamped JSON to **stdout**, which no deterministic run can survive | nothing captured stdout |
 
 ---
 

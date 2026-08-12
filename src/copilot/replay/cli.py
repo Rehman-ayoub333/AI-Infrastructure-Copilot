@@ -14,7 +14,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from copilot import configure_logging
+from copilot import configure_logging, use_utf8_stdout
 from copilot.config import get_settings, resolved_detection_config
 from copilot.detect.pipeline import DetectorPipeline
 from copilot.models import Anomaly, AnomalyClass
@@ -141,7 +141,10 @@ def main() -> None:
     parser.add_argument("--print-timeline", action="store_true", default=True)
     args = parser.parse_args()
 
-    configure_logging()
+    use_utf8_stdout()
+    # Timeline to stdout, logs to stderr -- preflight greps this output, and a
+    # JSON log line landing between two timeline rows is noise in the grep.
+    configure_logging(stream=sys.stderr)
     sys.exit(print_timeline(args.job, args.speed or get_settings().replay_speed, args.seed))
 
 

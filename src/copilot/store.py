@@ -97,6 +97,31 @@ class Store:
             self._conn.unregister("_incoming_samples")
         return len(batch)
 
+    def clear_job(self, job_id: str) -> int:
+        """Delete every sample for one job. Returns rows removed.
+
+        THE REPLAY MUST BE IDEMPOTENT AND IT WAS NOT. `insert_samples` appends,
+        the demo store is a FILE (data/copilot.duckdb, not :memory:), and
+        nothing deleted first -- so a second `make demo`, or simply pressing a
+        job twice in the console, left 6000 rows where the trace has 3000.
+
+        Detection survives that by luck: the pipeline windows the in-memory
+        batch and never reads back. THE AGENT'S TOOLS DO READ BACK, so a live
+        diagnosis on the second run of the day would have queried a doubled
+        cohort and reported medians over duplicated samples -- silently, and
+        with real-looking numbers.
+
+        Called by the orchestrator immediately before insert. Cheap: DuckDB
+        deletes 3000 rows on an indexed predicate in well under a millisecond.
+        """
+        row = self._conn.execute(
+            "SELECT count(*) FROM samples WHERE job_id = ?", [job_id]
+        ).fetchone()
+        removed = int(row[0]) if row else 0
+        if removed:
+            self._conn.execute("DELETE FROM samples WHERE job_id = ?", [job_id])
+        return removed
+
     # ------------------------------------------------------------------ read
 
     def samples_in_window(

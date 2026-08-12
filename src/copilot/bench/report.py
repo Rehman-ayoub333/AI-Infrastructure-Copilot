@@ -20,6 +20,8 @@ import argparse
 import json
 from pathlib import Path
 
+from copilot import use_utf8_stdout
+
 BAR = "─"
 
 
@@ -198,6 +200,12 @@ def render_table(summary: dict) -> str:
 
 
 def main() -> None:
+    # THE TABLE IS BUILT FROM BOX-DRAWING CHARACTERS AND A WINDOWS CONSOLE IS
+    # cp1252. Without this, `make bench` ended in a UnicodeEncodeError traceback
+    # -- on the one artefact whose entire job is to be screenshotted into the
+    # deck, and only on the machine the demo is given from.
+    use_utf8_stdout()
+
     parser = argparse.ArgumentParser()
     parser.add_argument("results", help="Path to results JSON")
     args = parser.parse_args()

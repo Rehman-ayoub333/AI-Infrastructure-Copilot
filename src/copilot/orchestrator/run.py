@@ -49,9 +49,21 @@ log = structlog.get_logger(__name__)
 #: for the COST ticker.
 TICK_S = 0.1
 
-#: COST re-emission cadence, wall-clock seconds. The meter must visibly move --
-#: a number that only appears once reads as a static figure on a slide.
-COST_TICK_S = 1.0
+#: COST re-emission cadence, SECONDS OF TRACE TIME. The meter must visibly move
+#: -- a number that only appears once reads as a static figure on a slide.
+#:
+#: TRACE TIME, NOT WALL CLOCK, AND THAT IS A CORRECTNESS FIX (D-01). This was
+#: `time.perf_counter()` against a 1.0s wall budget, which made the NUMBER OF
+#: COST ENVELOPES A FUNCTION OF HOW FAST THE MACHINE HAPPENED TO RUN. Three
+#: consecutive `make demo` runs produced three different streams, and an
+#: unpaced run (tests, CI) collapsed ~40 ticks into 1. A demo that claims to be
+#: deterministic must be deterministic in the stream, not merely in what it
+#: chooses to print.
+#:
+#: 60 trace-seconds at the demo's replay_speed of 60 is one wall second, so the
+#: on-stage cadence is exactly what it was -- and it now stays that cadence
+#: whether the box is a laptop on battery or a CI runner.
+COST_TICK_TRACE_S = 60.0
 
 
 async def _unpaced(samples: Iterator[TelemetrySample]) -> AsyncIterator[TelemetrySample]:
@@ -156,6 +168,9 @@ class RunOrchestrator:
         samples = list(MiniBatchAdapter(self.settings.minibatch_dir, job_id).iter_samples())
         if not samples:
             raise ValueError(f"no samples for {job_id}")
+        # IDEMPOTENT. Without this a second run of the same job appends a second
+        # copy of the trace to a file-backed store -- see Store.clear_job.
+        self.store.clear_job(job_id)
         self.store.insert_samples(samples)
 
         ranks = sorted({s.rank for s in samples if s.rank is not None})
@@ -211,9 +226,8 @@ class RunOrchestrator:
             # fires. "We found it, and here is the money burning while the agent
             # works out why" is a better beat than a number that appears fully
             # formed at the end.
-            now = time.perf_counter()
-            if anomaly is not None and now - last_cost >= COST_TICK_S:
-                last_cost = now
+            if anomaly is not None and tick_ts - last_cost >= COST_TICK_TRACE_S:
+                last_cost = tick_ts
                 yield self._envelope(
                     EventType.COST,
                     tick_ts,

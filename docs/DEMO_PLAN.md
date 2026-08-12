@@ -124,15 +124,23 @@ Two slides, fast.
 
 **Slide 1 — the arithmetic**
 
-| Threshold | Catches worker 0? | Also fires on healthy |
-|---|---|---|
-| 460 | yes | five workers |
-| 500 | **no** | two workers |
-| 520 | **no** | one worker |
+**CORRECTED AT D-04 — the table below is the measured sweep.** The earlier version of this
+table ("460 → five workers, 500 → two, 520 → one") does not reproduce against
+`bench/results/phase0.json`. The measured numbers are worse for the baseline, so the correction
+strengthens the slide; it is recorded here rather than quietly swapped.
 
-> "Worker 0 degraded runs 462 to 489. Healthy worker 1 touches 523. **The degraded worker's
-> numbers sit inside the healthy range.** No threshold separates them. We don't ask 'is this
-> high' — we ask 'did this worker change, relative to its peers and to itself'."
+| Threshold | Worker 0 fires | Healthy workers fire | Workers firing |
+|---|---|---|---|
+| 460 | 226× | 588× | **10 of 10** |
+| 500 | 32× | 71× | 7 |
+| 520 | 11× | 21× | 5 |
+| 540 | **0 — missed** | 16× | 3 |
+
+> "Worker 0's degraded values run **461 to 526**. Healthy worker 1 reaches 529, worker 2 reaches
+> 545, worker 4 reaches 584 — **all nine other workers reach into the degraded worker's band.**
+> No threshold separates them: below 540 you page on everything, at 540 you lose worker 0 and
+> are still paging on three healthy workers. We don't ask 'is this high' — we ask 'did this
+> worker change, relative to its peers and to itself'."
 
 **Slide 1b — calibration. LEAD WITH THIS, not with accuracy.**
 

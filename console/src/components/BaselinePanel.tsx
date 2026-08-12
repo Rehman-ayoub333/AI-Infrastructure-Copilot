@@ -27,13 +27,16 @@
  * by enough (delta) AND stay there long enough (persistence). This panel
  * originally showed only the delta.
  *
- * On job_1 that half alone contradicts the outcome. Measured on screen:
+ * On job_1 that half alone contradicts the outcome. Measured from the detector
+ * at the window where r0 fired (t=840-960), and over the whole run:
  *
- *     r0  delta +4.4pp   run 3/3   -> FLAGGED
- *     r1  delta +5.0pp   run 2/3   -> not flagged
+ *     r0  delta +6.61pp   peak +8.71pp    run 3/3   -> FLAGGED
+ *     r1  delta +6.98pp   peak +12.80pp   run 2/3   -> not flagged
  *
- * (r1's longest run is 2, measured from the detector -- the review estimated 1.
- * The point is unchanged and slightly sharper: it got within ONE window.)
+ * (An earlier version of this comment quoted "+4.4pp / +5.0pp", read off this
+ * panel at one instant. The panel computes delta against the LATEST SAMPLE, so
+ * those are not reproducible from a run; the figures above are, and they make
+ * the same point more sharply. r1 got within ONE window of firing.)
  *
  * Rank 1 has the LARGER delta and was correctly ignored. A viewer seeing only
  * the delta column concludes the detector picked the wrong worker, or picked

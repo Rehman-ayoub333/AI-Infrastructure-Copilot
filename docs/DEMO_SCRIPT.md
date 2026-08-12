@@ -78,9 +78,14 @@ Two classes, honestly split.
 | | Threshold baseline (best case) | Copilot |
 |---|---|---|
 | Loud transient (w6) | **Detects** | Detects |
-| Silent persistent (w0) | **Misses at every threshold** | Detects |
-| False positives on control job | — | — |
-| Median time-to-detect | — | — |
+| Silent persistent (w0) | **Misses at every threshold**, including a per-job hindsight oracle | Detects |
+| False positives on control job | **46** | **0** |
+| Median time-to-detect (silent) | 6 s, on the cases it detects | **360 s** |
+
+**On that last row: the baseline is FASTER, and it does not matter.** It fires on a single
+sample, which is exactly the property that produces the 46 false alarms above it. We require 3
+consecutive 120 s windows. TTD is not the claim — the baseline never detects this case at all,
+so the comparison is detection versus no detection. **Minutes instead of never.**
 
 > "We swept the baseline from 400 to 900 and are reporting its *best* result, not a
 > convenient one. It wins on the loud class — it should. It cannot win on the silent class at

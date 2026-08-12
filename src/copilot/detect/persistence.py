@@ -52,9 +52,19 @@ class WorkerState:
     #:
     #: Exists for the console. BaselinePanel showed delta alone, and on job_1
     #: that argues AGAINST the detection: rank 1's delta is LARGER than rank 0's
-    #: (+5.0pp vs +4.4pp) and rank 1 was correctly not flagged, because its run
-    #: reached 1 window against the 3 required. Without the run length on
-    #: screen, the discrimination looks arbitrary or simply wrong.
+    #: and rank 1 was correctly not flagged. MEASURED, at D-04 -- at the very
+    #: window where rank 0 fired (t=840-960) rank 1 sat at +6.98pp against rank
+    #: 0's +6.61pp, and over the whole run rank 1 peaked at +12.80pp against
+    #: +8.71pp. Its longest run reached 2 of the 3 required.
+    #:
+    #: (An earlier version of this comment quoted "+5.0pp vs +4.4pp". Those were
+    #: read off the live console at one instant -- the panel computes delta
+    #: against the latest sample -- and are not reproducible from a run. The
+    #: window-level and peak figures above make the same point and can be
+    #: re-derived from the trace.)
+    #:
+    #: Without the run length on screen, the discrimination looks arbitrary or
+    #: simply wrong.
     #:
     #: The high-water mark rather than the live counter: by the end of a run the
     #: live value is usually 0 for everyone, which explains nothing.

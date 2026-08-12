@@ -14,7 +14,14 @@ root-causes it to a specific node/rank/device, quantifies the dollars being burn
 emits an executable remediation runbook.
 
 **One-line pitch:** *"Two out of five large training jobs fail before they finish. We built the
-on-call engineer that catches it in ninety seconds instead of nine hours."*
+on-call engineer that catches the failures no threshold can see — minutes instead of never."*
+
+> **The pitch used to end "in ninety seconds instead of nine hours."** That number was inherited
+> from the synthetic-scenario era and does not survive the real data: non-overlapping 120 s
+> windows with 3-window persistence give a **measured TTD of 360 s**, and the threshold baseline
+> is *faster* on the cases it detects. Speed is not the claim and never was — the baseline does
+> not detect the silent case **at any threshold**, so the comparison is detection versus no
+> detection. `VALIDATION_REPORT.md` §8c. Do not put a TTD other than 360 s on a slide.
 
 **Context:** hackathon submission for the AI Infra Summit Hackathon (online build Sept 10–16, 2026).
 Judging criteria, in the order we optimize for:

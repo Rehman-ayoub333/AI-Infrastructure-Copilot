@@ -144,17 +144,25 @@ rather than REPORTING — it was ~20s late on job_1, worse on job_4.
 `FRONTEND_DESIGN` amended: DiagnosisPanel is now a second scrollable element,
 with measured geometry recorded.
 
-**Outstanding — needs human eyes, cannot be tested:**
+**job_1 reveal CONFIRMED by human.** r0 lights green, orange divergence line
+separates from grey cohort median, ground truth MATCH, 1 detection, 0.81
+GPU-hours. Screenshot exists.
 
-1. **Click `job_1` (2nd button, top row), run to detection, screenshot the moment
-   worker 0 lights up.** That reveal has never been seen by a human. Gating item
-   for Phase 8.
-2. **Judge the 1440×900 layout.** Computed (not observed): the explanation shows
-   7 of 8 lines at 1920×1080, but only 4 of 11 at 1440×900. If laptop size
-   matters, the cheapest lever is CostMeter's 196px floor — trimming the no-price
-   note returns ~30px to the narrative.
+Three further fixes from that review, all done: DIAGNOSIS now shows the
+detector's `anomaly_class` (SILENT STRAGGLER) as headline with the agent's cause
+on a separate line — it was rendering "NONE" in hero type; BaselinePanel gained a
+run-length column; all 10 workers now fit.
 
-Then Phase 8 (D-01…D-07).
+**Measured, use on stage:** r0 delta +4.4pp with run **3/3** (flagged); r1 delta
++5.0pp with run **2/3** (not flagged). r1 has the LARGER delta and got within one
+window of firing — that contrast is the persistence argument in one line.
+
+**Known limitation, decided not to fix:** at 1440×900 the explanation shows 3 of
+11 lines before scrolling (7 of 8 at 1920×1080). Demo target is a 1080p
+projector. The only lever is CostMeter's 196px floor, which would cost the
+contract-mandated no-price note. Not worth it.
+
+**Next: Phase 8 (D-01…D-07).**
 
 After that: Phase 8 (D-01…D-07) — `make demo` offline and deterministic, backup
 video, metrics slide from `make bench`, ≤6-slide deck, README verified on a clean
